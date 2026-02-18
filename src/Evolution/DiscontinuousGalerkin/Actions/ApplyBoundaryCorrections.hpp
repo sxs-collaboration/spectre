@@ -38,6 +38,7 @@
 #include "Evolution/DiscontinuousGalerkin/MortarDataHolder.hpp"
 #include "Evolution/DiscontinuousGalerkin/MortarTags.hpp"
 #include "Evolution/DiscontinuousGalerkin/NormalVectorTags.hpp"
+#include "Evolution/DiscontinuousGalerkin/TimeInterpolateMortarData.hpp"
 #include "Evolution/DiscontinuousGalerkin/UsingSubcell.hpp"
 #include "NumericalAlgorithms/DiscontinuousGalerkin/Formulation.hpp"
 #include "NumericalAlgorithms/DiscontinuousGalerkin/LiftFlux.hpp"
@@ -150,6 +151,8 @@ bool receive_boundary_data(
   const auto& mortar_infos = db::get<Tags::MortarInfo<volume_dim>>(*box);
   const auto& mortar_next_time_step_ids =
       db::get<evolution::dg::Tags::MortarNextTemporalId<volume_dim>>(*box);
+  const auto& local_time_step_id = db::get<::Tags::TimeStepId>(*box);
+  const evolution_less<> before{local_time_step_id.time_runs_forward()};
 
   for (;;) {
     std::optional<TimeStepId> time_to_process{};
@@ -163,9 +166,11 @@ bool receive_boundary_data(
       const auto& time_stepping_policy =
           mortar_infos.at(mortar_id).time_stepping_policy();
       switch (time_stepping_policy) {
+        // Because of how switch and loops interact, "break" means
+        // "needed" and "continue" means "not needed".
         case LtsMode::Off:
           if (LocalTimeStepping or
-              mortar_next_time_step_id > db::get<::Tags::TimeStepId>(*box)) {
+              mortar_next_time_step_id > local_time_step_id) {
             continue;
           }
           break;
@@ -185,6 +190,47 @@ bool receive_boundary_data(
             }
           }
           break;
+        case LtsMode::Extrapolated:
+          if (not LocalTimeStepping) {
+            if (mortar_next_time_step_id == local_time_step_id) {
+              // Aligned with neighbor
+              break;
+            }
+            const auto& local_next_time_step_id =
+                db::get<::Tags::Next<::Tags::TimeStepId>>(*box);
+            if (local_next_time_step_id.substep() == 0 and
+                local_next_time_step_id != mortar_next_time_step_id and
+                not before(local_next_time_step_id.step_time(),
+                           mortar_next_time_step_id.skip_to_step())) {
+              // Make sure all data is processed when we align with a
+              // neighbor.  This check is not necessary for getting
+              // the required data to take the step, but if we do an
+              // AMR regrid we want to make sure we've processed all
+              // the remote data first.
+              break;
+            }
+            if (local_time_step_id.substep() == 0 and
+                not before(mortar_next_time_step_id.step_time(),
+                           local_time_step_id.step_time())) {
+              // For a non-substep, we only need step data from
+              // earlier steps.  (Or from an aligned step, but that
+              // was covered above.)
+              continue;
+            }
+            // In the unaligned case (or if we've just become aligned
+            // after an unaligned period), we need any step (but not
+            // substep) data for steps overlapping the current local
+            // step.  Substep data is ignored in this case, and so
+            // should be marked "needed" when we need later step data,
+            // since messages have to be processed in order.  This
+            // check is only needed when there are multiple non-step
+            // substeps per step.
+            if (before(mortar_next_time_step_id.skip_to_step(),
+                       local_next_time_step_id.skip_to_step())) {
+              break;
+            }
+          }
+          continue;
         default:
           ERROR("Unhandled time-stepping policy: " << time_stepping_policy);
       }
@@ -193,6 +239,39 @@ bool receive_boundary_data(
     }
 
     if (not time_to_process.has_value()) {
+      if constexpr (not LocalTimeStepping) {
+        db::mutate<evolution::dg::Tags::MortarData<volume_dim>>(
+            [&local_time_step_id, &mortar_infos](
+                const gsl::not_null<DirectionalIdMap<
+                    volume_dim, evolution::dg::MortarDataHolder<volume_dim>>*>
+                    gts_mortar_data,
+                const DirectionalIdMap<
+                    volume_dim, TimeSteppers::BoundaryHistory<
+                                    evolution::dg::MortarData<volume_dim>,
+                                    evolution::dg::MortarData<volume_dim>,
+                                    DataVector>>& boundary_data_history) {
+              for (const auto& [mortar_id, mortar_info] : mortar_infos) {
+                const auto& time_stepping_policy =
+                    mortar_info.time_stepping_policy();
+                if (time_stepping_policy == LtsMode::Extrapolated) {
+                  const auto& side_history =
+                      boundary_data_history.at(mortar_id).remote();
+                  if (side_history[{side_history.size() - 1,
+                                    side_history.number_of_substeps(
+                                        side_history.size() - 1) -
+                                        1}] != local_time_step_id) {
+                    time_interpolate_mortar_data(
+                        make_not_null(
+                            &gts_mortar_data->at(mortar_id).neighbor()),
+                        side_history, local_time_step_id.substep_time(), false);
+                  }
+                }
+              }
+            },
+            box,
+            db::get<evolution::dg::Tags::MortarDataHistory<volume_dim>>(*box));
+      }
+
       if constexpr (using_subcell_v<Metavariables> and not LocalTimeStepping) {
         evolution::dg::subcell::neighbor_reconstructed_face_solution<
             volume_dim, typename Metavariables::SubcellOptions::
@@ -343,6 +422,7 @@ bool receive_boundary_data(
                 mortar_meshes->at(mortar_id) = mortar_mesh;
                 switch (time_stepping_policy) {
                   case LtsMode::Off:
+                  case LtsMode::Extrapolated:
                     p_project_mortar_data(
                         make_not_null(&gts_mortar_data->at(mortar_id).local()),
                         mortar_mesh);
@@ -394,6 +474,35 @@ bool receive_boundary_data(
                         std::move(neighbor_mortar_data));
                     boundary_data_history->at(mortar_id).remote().for_each(
                         project_boundary_mortar_data);
+                    break;
+                  case LtsMode::Extrapolated:
+                    ASSERT(neighbor_mortar_data.mortar_data.has_value(),
+                           "Did not receive mortar data for " << mortar_id);
+                    p_project_mortar_data(make_not_null(&neighbor_mortar_data),
+                                          mortar_mesh);
+                    boundary_data_history->at(mortar_id).remote().for_each(
+                        project_boundary_mortar_data);
+                    if (*time_to_process == local_time_step_id) {
+                      if (time_to_process->substep() == 0) {
+                        // Can't move here because we move it into
+                        // boundary_data_history below.
+                        gts_mortar_data->at(mortar_id).neighbor() =
+                            neighbor_mortar_data;
+                      } else {
+                        gts_mortar_data->at(mortar_id).neighbor() =
+                            std::move(neighbor_mortar_data);
+                      }
+                    }
+                    // Extrapolation doesn't use substep data, so
+                    // avoid storing it.  We still need to put
+                    // something in the history to keep track of the
+                    // time on the neighbor, though.
+                    boundary_data_history->at(mortar_id).remote().insert(
+                        *time_to_process,
+                        received_mortar_data.integration_order,
+                        time_to_process->substep() == 0
+                            ? std::move(neighbor_mortar_data)
+                            : MortarData<volume_dim>{});
                     break;
                   default:
                     ERROR("Unhandled time-stepping policy: "
@@ -788,6 +897,7 @@ struct ApplyBoundaryCorrections {
       const auto& time_stepping_policy = info.time_stepping_policy();
       switch (time_stepping_policy) {
         case LtsMode::Off:
+        case LtsMode::Extrapolated:
           if (not local_time_stepping) {
             mortars_to_act_on.emplace(mortar, true);
           }
