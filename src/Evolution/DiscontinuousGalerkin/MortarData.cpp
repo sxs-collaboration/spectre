@@ -39,12 +39,14 @@ bool p_project_geometric_data(
   bool changed = false;
   // nothing needs to be done in 1D as mortars/faces are a single point...
   if constexpr (Dim > 1) {
-    if (mortar_data->face_normal_magnitude.has_value()) {
+    if (mortar_data->face_mesh.has_value()) {
       const auto& old_face_mesh = mortar_data->face_mesh.value();
       if (old_face_mesh != new_face_mesh) {
         const auto full = make_array<Dim - 1>(Spectral::SegmentSize::Full);
-        DataVector& n = get(mortar_data->face_normal_magnitude.value());
-        n = Spectral::project(n, old_face_mesh, new_face_mesh, full, full);
+        if (mortar_data->face_normal_magnitude.has_value()) {
+          DataVector& n = get(mortar_data->face_normal_magnitude.value());
+          n = Spectral::project(n, old_face_mesh, new_face_mesh, full, full);
+        }
         if (mortar_data->face_det_jacobian.has_value()) {
           DataVector& det_j = get(mortar_data->face_det_jacobian.value());
           det_j = Spectral::project(det_j, old_face_mesh, new_face_mesh, full,
@@ -53,18 +55,28 @@ bool p_project_geometric_data(
         mortar_data->face_mesh = new_face_mesh;
         changed = true;
       }
+    } else {
+      ASSERT(not mortar_data->face_normal_magnitude.has_value() and
+                 not mortar_data->face_det_jacobian.has_value(),
+             "Cannot project face data without knowing the mesh.");
     }
   }
-  if (mortar_data->volume_det_inv_jacobian.has_value()) {
+  if (mortar_data->volume_mesh.has_value()) {
     const auto& old_volume_mesh = mortar_data->volume_mesh.value();
     if (old_volume_mesh != new_volume_mesh) {
-      const auto full = make_array<Dim>(Spectral::SegmentSize::Full);
-      DataVector& det_inv_j = get(mortar_data->volume_det_inv_jacobian.value());
-      det_inv_j = Spectral::project(det_inv_j, old_volume_mesh, new_volume_mesh,
-                                    full, full);
+      if (mortar_data->volume_det_inv_jacobian.has_value()) {
+        const auto full = make_array<Dim>(Spectral::SegmentSize::Full);
+        DataVector& det_inv_j =
+            get(mortar_data->volume_det_inv_jacobian.value());
+        det_inv_j = Spectral::project(det_inv_j, old_volume_mesh,
+                                      new_volume_mesh, full, full);
+      }
       mortar_data->volume_mesh = new_volume_mesh;
       changed = true;
     }
+  } else {
+    ASSERT(not mortar_data->volume_det_inv_jacobian.has_value(),
+           "Cannot project volume data without knowing the mesh.");
   }
   return changed;
 }
@@ -75,16 +87,24 @@ bool p_project_mortar_data(
     const Mesh<Dim - 1>& new_mortar_mesh) {
   // nothing needs to be done in 1D as mortars are a single point...
   if constexpr (Dim > 1) {
-    const auto& old_mortar_mesh = mortar_data->mortar_mesh.value();
-    if (old_mortar_mesh == new_mortar_mesh) {
+    if (mortar_data->mortar_mesh.has_value()) {
+      const auto& old_mortar_mesh = mortar_data->mortar_mesh.value();
+      if (old_mortar_mesh == new_mortar_mesh) {
+        return false;
+      }
+      if (mortar_data->mortar_data.has_value()) {
+        const auto full = make_array<Dim - 1>(Spectral::SegmentSize::Full);
+        DataVector& vars = mortar_data->mortar_data.value();
+        vars = Spectral::project(vars, old_mortar_mesh, new_mortar_mesh, full,
+                                 full);
+      }
+      mortar_data->mortar_mesh = new_mortar_mesh;
+      return true;
+    } else {
+      ASSERT(not mortar_data->mortar_data.has_value(),
+             "Cannot project mortar data without knowing the mesh.");
       return false;
     }
-    const auto full = make_array<Dim - 1>(Spectral::SegmentSize::Full);
-    DataVector& vars = mortar_data->mortar_data.value();
-    vars =
-        Spectral::project(vars, old_mortar_mesh, new_mortar_mesh, full, full);
-    mortar_data->mortar_mesh = new_mortar_mesh;
-    return true;
   } else {
     (void)mortar_data;
     (void)new_mortar_mesh;
