@@ -19,7 +19,7 @@ class OrientationMap;
 namespace amr {
 
 template <size_t VolumeDim>
-bool update_amr_decision(
+bool update_amr_decision_geometric_restrictions(
     const gsl::not_null<std::array<Flag, VolumeDim>*> my_current_amr_flags,
     const Element<VolumeDim>& element, const ElementId<VolumeDim>& neighbor_id,
     const std::array<Flag, VolumeDim>& neighbor_amr_flags,
@@ -117,7 +117,7 @@ bool update_amr_decision(
 #define DIM(data) BOOST_PP_TUPLE_ELEM(0, data)
 
 #define INSTANTIATE(_, data)                                                  \
-  template bool update_amr_decision(                                          \
+  template bool update_amr_decision_geometric_restrictions(                   \
       const gsl::not_null<std::array<Flag, DIM(data)>*> my_current_amr_flags, \
       const Element<DIM(data)>& element,                                      \
       const ElementId<DIM(data)>& neighbor_id,                                \
