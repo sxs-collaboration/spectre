@@ -46,6 +46,7 @@ spectre_target_headers(
   ExtractPoint.hpp
   FixedHashMap.hpp
   FloatingPointType.hpp
+  GatherScatterKokkos.hpp
   IdPair.hpp
   Index.hpp
   IndexIterator.hpp
