@@ -5,6 +5,7 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <array>
 #include <cstddef>
 #include <tuple>
 #include <type_traits>
@@ -14,14 +15,36 @@
 #ifdef SPECTRE_KOKKOS
 namespace TestHelpers {
 /*!
+ * \brief Collects the components of the `tensors` in a `std::array`, so the
+ * results of several functions can be compared with `check_on_device`.
+ */
+template <typename... Tensors>
+KOKKOS_FUNCTION constexpr std::array<double, (Tensors::size() + ...)> flatten(
+    const Tensors&... tensors) {
+  std::array<double, (Tensors::size() + ...)> result{};
+  size_t i = 0;
+  const auto append = [&result, &i]<typename T>(const T& tensor) {
+    for (size_t j = 0; j < T::size(); ++j) {
+      // `result` has the size of all `tensors` together
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-constant-array-index)
+      result[i] = tensor[j];
+      ++i;
+    }
+  };
+  (append(tensors), ...);
+  return result;
+}
+
+/*!
  * \brief Checks that `function` gives the same results in a Kokkos kernel as
  * on the host.
  *
  * `function` must be callable on the host and the device without arguments
  * (e.g. a `KOKKOS_LAMBDA` that captures its inputs) and return a `std::array`
- * of the values to compare. Floating-point values are compared with
- * `custom_approx` (`approx` by default) rather than exactly, because device
- * code may be compiled differently (e.g. with fused multiply-adds).
+ * of the values to compare, e.g. from `flatten`. Floating-point values are
+ * compared with `custom_approx` (`approx` by default) rather than exactly,
+ * because device code may be compiled differently (e.g. with fused
+ * multiply-adds).
  *
  * \note You must run, not just compile, the tests. nvcc can compile code
  * that will give wrong results (e.g. host standard library algorithms).
