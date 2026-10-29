@@ -43,6 +43,7 @@
 #include "Utilities/StdHelpers.hpp"
 #include "Utilities/TMPL.hpp"
 #include "Utilities/TypeTraits.hpp"
+#include "Utilities/TypeTraits/IsDeviceCapable.hpp"
 #include "Utilities/TypeTraits/IsStreamable.hpp"
 // Not all the TensorExpression includes are necessary, but we include them so
 // that Tensor.hpp provides a uniform interface to Tensors and TensorExpressions
@@ -643,3 +644,9 @@ struct SetNumberOfGridPointsImpls::SetNumberOfGridPointsImpl<
     }
   }
 };
+
+/// \cond
+template <typename X, typename Symm, typename IndexList>
+struct tt::is_device_capable<Tensor<X, Symm, IndexList>>
+    : std::bool_constant<tt::is_device_capable_v<X>> {};
+/// \endcond

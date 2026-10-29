@@ -906,3 +906,13 @@ template <typename T>
 constexpr gsl::not_null<T*> make_not_null(T* ptr) {
   return gsl::not_null<T*>(ptr);
 }
+
+/// \cond
+template <typename T>
+struct tt::is_device_capable<gsl::not_null<T>>
+    : std::bool_constant<tt::is_device_capable_v<T>> {};
+
+template <typename T, std::ptrdiff_t Extent>
+struct tt::is_device_capable<gsl::span<T, Extent>>
+    : std::bool_constant<tt::is_device_capable_v<T>> {};
+/// \endcond

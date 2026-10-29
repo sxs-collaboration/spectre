@@ -4,11 +4,13 @@
 #pragma once
 
 #include <cstddef>
+#include <type_traits>
 
 #include "DataStructures/TaggedTuple.hpp"
 #include "DataStructures/Variables.hpp"
 #include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/TMPL.hpp"
+#include "Utilities/TypeTraits/IsDeviceCapable.hpp"
 
 /*!
  * \ingroup DataStructuresGroup
@@ -42,3 +44,11 @@ template <typename TagList>
 struct TempBuffer<TagList, false> : Variables<TagList> {
   using Variables<TagList>::Variables;
 };
+
+/// \cond
+// The `TempBuffer` for fundamental types is a `TaggedTuple` which is
+// device-capable, while a `Variables` would not be valid
+template <template <typename...> class List, typename... Tags>
+struct tt::is_device_capable<TempBuffer<List<Tags...>, true>>
+    : std::bool_constant<tt::are_device_capable_v<typename Tags::type...>> {};
+/// \endcond
