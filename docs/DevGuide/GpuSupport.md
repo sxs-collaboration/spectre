@@ -151,3 +151,7 @@ device-capable ones. Define `SPECTRE_KOKKOS_ENABLE_ALL_EXEC_CHECKS` (e.g.
 `-D CMAKE_CXX_FLAGS=-DSPECTRE_KOKKOS_ENABLE_ALL_EXEC_CHECKS`) to turn the
 disabled checks back on; searching the warnings for the device-capable
 instantiations (e.g. `DataType=double`) shows real bugs.
+
+The `device_exec_check_assert` check in `tools/FileTestDefs.sh`, which runs in
+CI, rejects functions with a disabled exec check that don't call
+`ASSERT_DEVICE_CAPABLE` at the start of their body.
