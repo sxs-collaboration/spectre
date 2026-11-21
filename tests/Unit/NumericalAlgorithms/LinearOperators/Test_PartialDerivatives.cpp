@@ -44,6 +44,7 @@
 #include "Evolution/DgSubcell/Tags/Coordinates.hpp"
 #include "Evolution/DgSubcell/Tags/ObserverCoordinates.hpp"
 #include "Evolution/DgSubcell/Tags/ObserverMesh.hpp"
+#include "Evolution/DiscontinuousGalerkin/NumberOfSubcellPoints.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/DataBox/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
@@ -2729,7 +2730,8 @@ void test_partial_derivatives_tensor_compute_item(
                             Dim, Frame::Grid, Frame::Inertial>,
                         domain::Tags::FunctionsOfTimeInitialize, ::Tags::Time,
                         ::domain::Tags::Mesh<Dim>,
-                        evolution::dg::subcell::Tags::ActiveGrid, tensor_tag>,
+                        evolution::dg::subcell::Tags::ActiveGrid, tensor_tag,
+                        evolution::dg::Tags::NumberOfSubcellPointsCoefficients>,
       db::AddComputeTags<
           domain::Tags::LogicalCoordinates<Dim>,
           domain::Tags::MappedCoordinates<
@@ -2759,7 +2761,8 @@ void test_partial_derivatives_tensor_compute_item(
           deriv_tensor_tag>>(
       std::move(element_map), grid_to_inertial_map->get_clone(),
       clone_unique_ptrs(functions_of_time), time, dg_mesh,
-      evolution::dg::subcell::ActiveGrid::Dg, dg_u);
+      evolution::dg::subcell::ActiveGrid::Dg, dg_u,
+      evolution::dg::auto_number_of_subcell_points_coefficients);
 
   const auto& dg_du = db::get<typename deriv_tensor_tag::base>(box);
 
