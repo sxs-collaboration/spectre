@@ -95,7 +95,8 @@ BinaryNeutronStars::BinaryNeutronStars(
     const BinaryNeutronStars::CubeInitialXRefinement::type& cube_x_refinement,
     const BinaryNeutronStars::CubeInitialYZRefinement::type& cube_yz_refinement,
     size_t wedge_prism_radial_grid_points, size_t wedge_prism_radial_refinement,
-    size_t cylinder_radial_grid_points, size_t cylinder_radial_refinement,
+    bool coarsen_wedges, size_t cylinder_radial_grid_points,
+    size_t cylinder_radial_refinement,
     const std::optional<double> cylinder_log_map_strength,
     size_t b2_angular_grid_points,
     std::array<size_t, 2> hollow_cylinder_angular_grid_points,
@@ -123,6 +124,7 @@ BinaryNeutronStars::BinaryNeutronStars(
       cube_yz_refinement_(per_group(cube_yz_refinement)),
       wedge_prism_radial_grid_points_(wedge_prism_radial_grid_points),
       wedge_prism_radial_refinement_(wedge_prism_radial_refinement),
+      coarsen_wedges_(coarsen_wedges),
       cylinder_radial_grid_points_(cylinder_radial_grid_points),
       cylinder_radial_refinement_(cylinder_radial_refinement),
       cylinder_log_map_strength_(cylinder_log_map_strength),
@@ -505,19 +507,33 @@ BinaryNeutronStars::BinaryNeutronStars(
   //   along the curve, zeta along the extruded (axial) dimension.
   // Bulge=true: FOW blocks have xi along the axial dimension, eta "angular",
   //   zeta piercing the curved (sphere) surface.
+  // With CoarsenWedges, the wedges' x and angular refinement is one level
+  // below the cube's, giving a 2:1 interface between the cube and its wedges.
+  const std::array<const char*, 4> group_names{"BLeft", "BRight", "ALeft",
+                                               "ARight"};
   for (size_t g = 0; g < 4; ++g) {
+    const size_t cube_x_ref = gsl::at(cube_x_refinement_, g);
+    const size_t cube_yz_ref = gsl::at(cube_yz_refinement_, g);
+    if (coarsen_wedges_ and (cube_x_ref == 0 or cube_yz_ref == 0)) {
+      PARSE_ERROR(context,
+                  "CoarsenWedges requires CubeInitialXRefinement and "
+                  "CubeInitialYZRefinement to be at least 1, but the "
+                      << gsl::at(group_names, g)
+                      << " group has CubeInitialXRefinement=" << cube_x_ref
+                      << " and CubeInitialYZRefinement=" << cube_yz_ref << ".");
+    }
+    const size_t wedge_x_ref = coarsen_wedges_ ? cube_x_ref - 1 : cube_x_ref;
+    const size_t wedge_angular_ref =
+        coarsen_wedges_ ? cube_yz_ref - 1 : cube_yz_ref;
     initial_grid_points_[5 * g] = make_array<3>(gsl::at(cube_grid_points_, g));
-    initial_refinement_[5 * g] = {gsl::at(cube_x_refinement_, g),
-                                  gsl::at(cube_yz_refinement_, g),
-                                  gsl::at(cube_yz_refinement_, g)};
+    initial_refinement_[5 * g] = {cube_x_ref, cube_yz_ref, cube_yz_ref};
     for (size_t j = 1; j < 5; ++j) {
       if (bulge_) {
         // FOW: xi=axial, eta=angular, zeta=radial
         initial_grid_points_[5 * g + j] = {gsl::at(cube_grid_points_, g),
                                            gsl::at(cube_grid_points_, g),
                                            wedge_prism_radial_grid_points_};
-        initial_refinement_[5 * g + j] = {gsl::at(cube_x_refinement_, g),
-                                          gsl::at(cube_yz_refinement_, g),
+        initial_refinement_[5 * g + j] = {wedge_x_ref, wedge_angular_ref,
                                           wedge_prism_radial_refinement_};
       } else {
         // 2D wedge "prism"
@@ -525,8 +541,7 @@ BinaryNeutronStars::BinaryNeutronStars(
                                            gsl::at(cube_grid_points_, g),
                                            gsl::at(cube_grid_points_, g)};
         initial_refinement_[5 * g + j] = {wedge_prism_radial_refinement_,
-                                          gsl::at(cube_yz_refinement_, g),
-                                          gsl::at(cube_x_refinement_, g)};
+                                          wedge_angular_ref, wedge_x_ref};
       }
     }
   }

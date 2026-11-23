@@ -80,6 +80,7 @@ struct Parameters {
   std::array<size_t, 4> cube_yz_refinement{0, 1, 0, 1};
   size_t wedge_prism_radial_grid_points = 3;
   size_t wedge_prism_radial_refinement = 1;
+  bool coarsen_wedges = false;
   size_t cylinder_radial_grid_points = 3;
   size_t cylinder_radial_refinement = 1;
   std::optional<double> cylinder_log_map_strength{};
@@ -127,6 +128,16 @@ Parameters equal_mass_parameters(const bool bulge) {
   return params;
 }
 
+// Wedges one refinement level coarser than the central cubes
+Parameters coarsened_wedge_parameters(const bool bulge) {
+  Parameters params{};
+  params.cube_x_refinement = {1, 1, 2, 2};
+  params.cube_yz_refinement = {1, 2, 1, 2};
+  params.coarsen_wedges = true;
+  params.bulge = bulge;
+  return params;
+}
+
 BinaryNeutronStars make_creator(
     const Parameters& params,
     std::optional<TimeDependentMapOptions> time_dependent_options =
@@ -143,6 +154,7 @@ BinaryNeutronStars make_creator(
                             params.cube_yz_refinement,
                             params.wedge_prism_radial_grid_points,
                             params.wedge_prism_radial_refinement,
+                            params.coarsen_wedges,
                             params.cylinder_radial_grid_points,
                             params.cylinder_radial_refinement,
                             params.cylinder_log_map_strength,
@@ -331,6 +343,46 @@ void test_initial_extents_and_refinement() {
     CHECK(extents[26] == Array{3, 7, 13});
     CHECK(refinement[26] == Array{2, 0, 0});
   }
+  for (const bool bulge : {false, true}) {
+    INFO("Coarsened wedges");
+    CAPTURE(bulge);
+    const auto creator = make_creator(coarsened_wedge_parameters(bulge));
+    const auto refinement = creator.initial_refinement_levels();
+    REQUIRE(refinement.size() == 27);
+    CHECK(refinement[0] == Array{1, 1, 1});
+    CHECK(refinement[5] == Array{1, 2, 2});
+    CHECK(refinement[10] == Array{2, 1, 1});
+    CHECK(refinement[15] == Array{2, 2, 2});
+    for (size_t j = 1; j < 5; ++j) {
+      CAPTURE(j);
+      CHECK(refinement[j] == (bulge ? Array{0, 0, 1} : Array{1, 0, 0}));
+      CHECK(refinement[5 + j] == (bulge ? Array{0, 1, 1} : Array{1, 1, 0}));
+      CHECK(refinement[10 + j] == Array{1, 0, 1});
+      CHECK(refinement[15 + j] == Array{1, 1, 1});
+    }
+    // Each wedge element touching the central cube has 2 x 2 cube neighbors
+    // there, because the wedges are coarser in both directions along the face
+    const auto domain = creator.create_domain();
+    size_t number_of_faces_tested = 0;
+    for (const auto& element_id : initial_element_ids(refinement)) {
+      if (element_id.block_id() % 5 == 0 or element_id.block_id() >= 20) {
+        continue;
+      }
+      const auto element = domain::create_initial_element(
+          element_id, domain.blocks(), refinement);
+      for (const auto& [direction, neighbors] : element.neighbors()) {
+        if (neighbors.ids().begin()->block_id() !=
+            5 * (element_id.block_id() / 5)) {
+          continue;
+        }
+        CAPTURE(element_id);
+        CAPTURE(direction);
+        CHECK(neighbors.size() == 4);
+        ++number_of_faces_tested;
+      }
+    }
+    CHECK(number_of_faces_tested > 0);
+  }
   {
     INFO("Per-shell radial refinement");
     const auto refinement =
@@ -375,6 +427,11 @@ void test_domain_creator_checks() {
       TestHelpers::domain::creators::test_domain_creator(creator, false);
       test_non_conforming_interface_logical_coords(
           creator.create_domain().blocks());
+    }
+    {
+      INFO("Coarsened wedges");
+      const auto creator = make_creator(coarsened_wedge_parameters(bulge));
+      TestHelpers::domain::creators::test_domain_creator(creator, false);
     }
   }
 }
@@ -808,6 +865,7 @@ void test_geometry() {
       test_conforming_interfaces(params);
       test_element_non_conforming_neighbors(params);
     }
+    test_element_non_conforming_neighbors(coarsened_wedge_parameters(bulge));
   }
 }
 
@@ -884,6 +942,7 @@ void test_option_parsing() {
       "  CubeInitialYZRefinement: [0, 1, 0, 1]\n"
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
+      "  CoarsenWedges: false\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: None\n"
@@ -910,6 +969,7 @@ void test_option_parsing() {
       "  CubeInitialYZRefinement: [0, 1, 0, 1]\n"
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
+      "  CoarsenWedges: false\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: 1.0\n"
@@ -935,6 +995,7 @@ void test_option_parsing() {
   same_for_all_groups.cube_grid_points = {4, 4, 4, 4};
   same_for_all_groups.cube_x_refinement = {2, 2, 2, 2};
   same_for_all_groups.cube_yz_refinement = {1, 1, 1, 1};
+  same_for_all_groups.coarsen_wedges = true;
   TestHelpers::domain::creators::test_creation(
       "BinaryNeutronStars:\n"
       "  XAxisPoints: [-6.9, -4.0, 3.1, 5.8]\n"
@@ -947,6 +1008,7 @@ void test_option_parsing() {
       "  CubeInitialYZRefinement: 1\n"
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
+      "  CoarsenWedges: true\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: None\n"
@@ -1029,6 +1091,12 @@ void test_parse_errors() {
       "CylindricalFlatEndcapInterior (the B2s' map) requires");
   check_modified([](Parameters& p) { p.cylinder_log_map_strength = 0.5; },
                  "must be at least 1, or None for a linear grid");
+  // The BLeft group has CubeInitialYZRefinement=0
+  check_modified(
+      [](Parameters& p) { p.coarsen_wedges = true; },
+      "CoarsenWedges requires CubeInitialXRefinement and "
+      "CubeInitialYZRefinement to be at least 1, but the BLeft group "
+      "has CubeInitialXRefinement=1 and CubeInitialYZRefinement=0");
   check_modified([](Parameters& p) { p.b2_angular_grid_points = 8; },
                  "B2InitialAngularGridPoints must be odd");
   check_modified(
