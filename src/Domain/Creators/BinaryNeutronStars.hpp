@@ -301,7 +301,7 @@ class BinaryNeutronStars : public DomainCreator<3> {
    * value used for all groups. This sets the \f$y\f$ and \f$z\f$ refinement
    * of the central cube and the angular refinement of the four surrounding
    * deformed-cube wedges (one level lower in the wedges if `CoarsenWedges` is
-   * `true`).
+   * `true`). Neighboring groups may differ by at most one level.
    */
   struct CubeInitialYZRefinement {
     using type = std::variant<size_t, std::array<size_t, 4>>;
@@ -310,7 +310,8 @@ class BinaryNeutronStars : public DomainCreator<3> {
         "BRight, ALeft, ARight], or a single value used for all groups. "
         "Applies to the central cube and to the angular direction of the "
         "surrounding deformed-cube wedges (one level lower in the wedges if "
-        "CoarsenWedges is true)."};
+        "CoarsenWedges is true). Neighboring groups may differ by at most one "
+        "level."};
   };
   /*!
    * \brief Initial number of radial grid points for the deformed-cube wedges

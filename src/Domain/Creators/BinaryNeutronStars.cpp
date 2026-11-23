@@ -502,6 +502,22 @@ BinaryNeutronStars::BinaryNeutronStars(
   initial_grid_points_.resize(number_of_blocks_);
   initial_refinement_.resize(number_of_blocks_);
 
+  const std::array<const char*, 4> group_names{"BLeft", "BRight", "ALeft",
+                                               "ARight"};
+  // The cube-cube and wedge-wedge interfaces between neighboring groups need
+  // 2:1 balance in y/z (the wedges' angular direction)
+  for (size_t g = 0; g < 3; ++g) {
+    const size_t level = gsl::at(cube_yz_refinement_, g);
+    const size_t next_level = gsl::at(cube_yz_refinement_, g + 1);
+    if (std::max(level, next_level) > std::min(level, next_level) + 1) {
+      PARSE_ERROR(context,
+                  "CubeInitialYZRefinement of neighboring groups may differ by "
+                  "at most one level, but the "
+                      << gsl::at(group_names, g) << " group has " << level
+                      << " and the " << gsl::at(group_names, g + 1)
+                      << " group has " << next_level << ".");
+    }
+  }
   // Blocks 0-19: 4 sets of cubed-cylinders (5 blocks each, stride 5).
   // Bulge=false: wedge prisms have xi piercing curved surface, eta "angular"
   //   along the curve, zeta along the extruded (axial) dimension.
@@ -509,8 +525,6 @@ BinaryNeutronStars::BinaryNeutronStars(
   //   zeta piercing the curved (sphere) surface.
   // With CoarsenWedges, the wedges' x and angular refinement is one level
   // below the cube's, giving a 2:1 interface between the cube and its wedges.
-  const std::array<const char*, 4> group_names{"BLeft", "BRight", "ALeft",
-                                               "ARight"};
   for (size_t g = 0; g < 4; ++g) {
     const size_t cube_x_ref = gsl::at(cube_x_refinement_, g);
     const size_t cube_yz_ref = gsl::at(cube_yz_refinement_, g);

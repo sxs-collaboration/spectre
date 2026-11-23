@@ -1091,6 +1091,10 @@ void test_parse_errors() {
       "CylindricalFlatEndcapInterior (the B2s' map) requires");
   check_modified([](Parameters& p) { p.cylinder_log_map_strength = 0.5; },
                  "must be at least 1, or None for a linear grid");
+  check_modified(
+      [](Parameters& p) { p.cube_yz_refinement = {1, 0, 2, 1}; },
+      "CubeInitialYZRefinement of neighboring groups may differ by at most one "
+      "level, but the BRight group has 0 and the ALeft group has 2");
   // The BLeft group has CubeInitialYZRefinement=0
   check_modified(
       [](Parameters& p) { p.coarsen_wedges = true; },
