@@ -266,16 +266,18 @@ class BinaryNeutronStars : public DomainCreator<3> {
    *
    * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
    * value used for all groups. This sets the grid points in all three
-   * directions of the central cube, and in the directions tangent to the outer
-   * face of the four surrounding deformed-cube wedges.
+   * directions of the central cube, and, unless `WedgeInitialGridPoints` is
+   * specified, in the \f$x\f$ and angular directions of the four surrounding
+   * deformed-cube wedges.
    */
   struct CubeInitialGridPoints {
     using type = std::variant<size_t, std::array<size_t, 4>>;
     static constexpr Options::String help = {
         "Initial number of grid points for each cubed-cylinder group, ordered "
         "[BLeft, BRight, ALeft, ARight], or a single value used for all "
-        "groups. Sets all directions of the central cube and the directions "
-        "tangent to the outer face of the surrounding deformed-cube wedges."};
+        "groups. Sets all directions of the central cube and, unless "
+        "WedgeInitialGridPoints is specified, the x and angular directions of "
+        "the surrounding deformed-cube wedges."};
   };
   /*!
    * \brief Initial \f$x\f$ refinement for each cubed-cylinder group
@@ -346,6 +348,28 @@ class BinaryNeutronStars : public DomainCreator<3> {
         "one level lower than the x and y/z refinement, respectively, of the "
         "central cube of their group. Both cube refinements must then be at "
         "least 1. When using DG-subcell, the wedges must be DG-only."};
+  };
+  /*!
+   * \brief Initial number of grid points in the \f$x\f$ and angular
+   * directions of the deformed-cube wedges for each cubed-cylinder group
+   *
+   * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
+   * value used for all groups. `Auto` uses `CubeInitialGridPoints`. The number
+   * of radial grid points of the wedges is set by
+   * `WedgePrismInitialRadialGridPoints`.
+   *
+   * \warning If the wedges have a different number of grid points than the
+   * central cubes, the wedges must be DG-only (see `CoarsenWedges`).
+   */
+  struct WedgeInitialGridPoints {
+    using type = Options::Auto<std::variant<size_t, std::array<size_t, 4>>>;
+    static constexpr Options::String help = {
+        "Initial number of grid points in the x and angular directions of the "
+        "deformed-cube wedges for each cubed-cylinder group, ordered [BLeft, "
+        "BRight, ALeft, ARight], or a single value used for all groups. Auto "
+        "uses CubeInitialGridPoints. When using DG-subcell and the wedges have "
+        "a different number of grid points than the central cubes, the wedges "
+        "must be DG-only."};
   };
   /*!
    * \brief Initial number of grid points for the filled and hollow cylinders
@@ -526,9 +550,9 @@ class BinaryNeutronStars : public DomainCreator<3> {
           OuterRadius, CubeInitialGridPoints, CubeInitialXRefinement,
           CubeInitialYZRefinement, WedgePrismInitialRadialGridPoints,
           WedgePrismInitialRadialRefinement, CoarsenWedges,
-          CylinderInitialRadialGridPoints, CylinderInitialRadialRefinement,
-          CylinderLogMapStrength, B2InitialAngularGridPoints,
-          HollowCylinderInitialAngularGridPoints,
+          WedgeInitialGridPoints, CylinderInitialRadialGridPoints,
+          CylinderInitialRadialRefinement, CylinderLogMapStrength,
+          B2InitialAngularGridPoints, HollowCylinderInitialAngularGridPoints,
           SphericalShellsInitialRadialRefinement,
           SphericalShellsInitialRadialGridPoints, InitialSphericalHarmonicL,
           SphericalShellsRadialPartitioning, SphericalShellsRadialDistribution,
@@ -560,6 +584,8 @@ class BinaryNeutronStars : public DomainCreator<3> {
       const CubeInitialYZRefinement::type& cube_yz_refinement,
       size_t wedge_prism_radial_grid_points,
       size_t wedge_prism_radial_refinement, bool coarsen_wedges,
+      const std::optional<std::variant<size_t, std::array<size_t, 4>>>&
+          wedge_grid_points,
       size_t cylinder_radial_grid_points, size_t cylinder_radial_refinement,
       std::optional<double> cylinder_log_map_strength,
       size_t b2_angular_grid_points,
@@ -660,6 +686,7 @@ class BinaryNeutronStars : public DomainCreator<3> {
   size_t wedge_prism_radial_grid_points_{};
   size_t wedge_prism_radial_refinement_{};
   bool coarsen_wedges_{};
+  std::array<size_t, 4> wedge_grid_points_{};
   size_t cylinder_radial_grid_points_{};
   size_t cylinder_radial_refinement_{};
   std::optional<double> cylinder_log_map_strength_{};

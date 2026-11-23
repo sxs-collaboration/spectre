@@ -8,6 +8,7 @@
 #include <cmath>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -95,8 +96,10 @@ BinaryNeutronStars::BinaryNeutronStars(
     const BinaryNeutronStars::CubeInitialXRefinement::type& cube_x_refinement,
     const BinaryNeutronStars::CubeInitialYZRefinement::type& cube_yz_refinement,
     size_t wedge_prism_radial_grid_points, size_t wedge_prism_radial_refinement,
-    bool coarsen_wedges, size_t cylinder_radial_grid_points,
-    size_t cylinder_radial_refinement,
+    bool coarsen_wedges,
+    const std::optional<std::variant<size_t, std::array<size_t, 4>>>&
+        wedge_grid_points,
+    size_t cylinder_radial_grid_points, size_t cylinder_radial_refinement,
     const std::optional<double> cylinder_log_map_strength,
     size_t b2_angular_grid_points,
     std::array<size_t, 2> hollow_cylinder_angular_grid_points,
@@ -125,6 +128,9 @@ BinaryNeutronStars::BinaryNeutronStars(
       wedge_prism_radial_grid_points_(wedge_prism_radial_grid_points),
       wedge_prism_radial_refinement_(wedge_prism_radial_refinement),
       coarsen_wedges_(coarsen_wedges),
+      wedge_grid_points_(wedge_grid_points.has_value()
+                             ? per_group(wedge_grid_points.value())
+                             : cube_grid_points_),
       cylinder_radial_grid_points_(cylinder_radial_grid_points),
       cylinder_radial_refinement_(cylinder_radial_refinement),
       cylinder_log_map_strength_(cylinder_log_map_strength),
@@ -544,16 +550,16 @@ BinaryNeutronStars::BinaryNeutronStars(
     for (size_t j = 1; j < 5; ++j) {
       if (bulge_) {
         // FOW: xi=axial, eta=angular, zeta=radial
-        initial_grid_points_[5 * g + j] = {gsl::at(cube_grid_points_, g),
-                                           gsl::at(cube_grid_points_, g),
+        initial_grid_points_[5 * g + j] = {gsl::at(wedge_grid_points_, g),
+                                           gsl::at(wedge_grid_points_, g),
                                            wedge_prism_radial_grid_points_};
         initial_refinement_[5 * g + j] = {wedge_x_ref, wedge_angular_ref,
                                           wedge_prism_radial_refinement_};
       } else {
         // 2D wedge "prism"
         initial_grid_points_[5 * g + j] = {wedge_prism_radial_grid_points_,
-                                           gsl::at(cube_grid_points_, g),
-                                           gsl::at(cube_grid_points_, g)};
+                                           gsl::at(wedge_grid_points_, g),
+                                           gsl::at(wedge_grid_points_, g)};
         initial_refinement_[5 * g + j] = {wedge_prism_radial_refinement_,
                                           wedge_angular_ref, wedge_x_ref};
       }

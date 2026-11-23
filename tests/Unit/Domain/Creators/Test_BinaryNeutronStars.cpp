@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "DataStructures/DataVector.hpp"
@@ -81,6 +82,8 @@ struct Parameters {
   size_t wedge_prism_radial_grid_points = 3;
   size_t wedge_prism_radial_refinement = 1;
   bool coarsen_wedges = false;
+  std::optional<std::variant<size_t, std::array<size_t, 4>>>
+      wedge_grid_points{};
   size_t cylinder_radial_grid_points = 3;
   size_t cylinder_radial_refinement = 1;
   std::optional<double> cylinder_log_map_strength{};
@@ -128,12 +131,14 @@ Parameters equal_mass_parameters(const bool bulge) {
   return params;
 }
 
-// Wedges one refinement level coarser than the central cubes
+// Wedges one refinement level coarser than the central cubes, and with
+// different grid points
 Parameters coarsened_wedge_parameters(const bool bulge) {
   Parameters params{};
   params.cube_x_refinement = {1, 1, 2, 2};
   params.cube_yz_refinement = {1, 2, 1, 2};
   params.coarsen_wedges = true;
+  params.wedge_grid_points = std::array<size_t, 4>{4, 3, 4, 5};
   params.bulge = bulge;
   return params;
 }
@@ -155,6 +160,7 @@ BinaryNeutronStars make_creator(
                             params.wedge_prism_radial_grid_points,
                             params.wedge_prism_radial_refinement,
                             params.coarsen_wedges,
+                            params.wedge_grid_points,
                             params.cylinder_radial_grid_points,
                             params.cylinder_radial_refinement,
                             params.cylinder_log_map_strength,
@@ -344,17 +350,27 @@ void test_initial_extents_and_refinement() {
     CHECK(refinement[26] == Array{2, 0, 0});
   }
   for (const bool bulge : {false, true}) {
-    INFO("Coarsened wedges");
+    INFO("Coarsened wedges with different grid points");
     CAPTURE(bulge);
     const auto creator = make_creator(coarsened_wedge_parameters(bulge));
+    const auto extents = creator.initial_extents();
     const auto refinement = creator.initial_refinement_levels();
+    REQUIRE(extents.size() == 27);
     REQUIRE(refinement.size() == 27);
+    CHECK(extents[0] == Array{3, 3, 3});
+    CHECK(extents[5] == Array{4, 4, 4});
+    CHECK(extents[10] == Array{5, 5, 5});
+    CHECK(extents[15] == Array{3, 3, 3});
     CHECK(refinement[0] == Array{1, 1, 1});
     CHECK(refinement[5] == Array{1, 2, 2});
     CHECK(refinement[10] == Array{2, 1, 1});
     CHECK(refinement[15] == Array{2, 2, 2});
     for (size_t j = 1; j < 5; ++j) {
       CAPTURE(j);
+      CHECK(extents[j] == (bulge ? Array{4, 4, 3} : Array{3, 4, 4}));
+      CHECK(extents[5 + j] == Array{3, 3, 3});
+      CHECK(extents[10 + j] == (bulge ? Array{4, 4, 3} : Array{3, 4, 4}));
+      CHECK(extents[15 + j] == (bulge ? Array{5, 5, 3} : Array{3, 5, 5}));
       CHECK(refinement[j] == (bulge ? Array{0, 0, 1} : Array{1, 0, 0}));
       CHECK(refinement[5 + j] == (bulge ? Array{0, 1, 1} : Array{1, 1, 0}));
       CHECK(refinement[10 + j] == Array{1, 0, 1});
@@ -943,6 +959,7 @@ void test_option_parsing() {
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
       "  CoarsenWedges: false\n"
+      "  WedgeInitialGridPoints: Auto\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: None\n"
@@ -970,6 +987,7 @@ void test_option_parsing() {
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
       "  CoarsenWedges: false\n"
+      "  WedgeInitialGridPoints: [4, 5, 6, 4]\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: 1.0\n"
@@ -986,8 +1004,13 @@ void test_option_parsing() {
       "    TestBoundaryCondition:\n"
       "      Direction: upper-xi\n"
       "      BlockId: 50\n",
-      make_creator(equal_mass_parameters(true), std::nullopt,
-                   create_outer_boundary_condition()),
+      make_creator(
+          [] {
+            auto params = equal_mass_parameters(true);
+            params.wedge_grid_points = std::array<size_t, 4>{4, 5, 6, 4};
+            return params;
+          }(),
+          std::nullopt, create_outer_boundary_condition()),
       true);
 
   // A single value for the cube options applies to all four groups
@@ -996,6 +1019,7 @@ void test_option_parsing() {
   same_for_all_groups.cube_x_refinement = {2, 2, 2, 2};
   same_for_all_groups.cube_yz_refinement = {1, 1, 1, 1};
   same_for_all_groups.coarsen_wedges = true;
+  same_for_all_groups.wedge_grid_points = 3_st;
   TestHelpers::domain::creators::test_creation(
       "BinaryNeutronStars:\n"
       "  XAxisPoints: [-6.9, -4.0, 3.1, 5.8]\n"
@@ -1009,6 +1033,7 @@ void test_option_parsing() {
       "  WedgePrismInitialRadialGridPoints: 3\n"
       "  WedgePrismInitialRadialRefinement: 1\n"
       "  CoarsenWedges: true\n"
+      "  WedgeInitialGridPoints: 3\n"
       "  CylinderInitialRadialGridPoints: 3\n"
       "  CylinderInitialRadialRefinement: 1\n"
       "  CylinderLogMapStrength: None\n"
