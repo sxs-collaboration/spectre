@@ -30,6 +30,7 @@
 #include "Evolution/Tags/Filter.hpp"
 #include "Framework/TestCreation.hpp"
 #include "Framework/TestHelpers.hpp"
+#include "Helpers/NumericalAlgorithms/LinearOperators/Filters/TestHelpers.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/Filter.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/Hypercube.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/Hypercube.tpp"
@@ -351,17 +352,12 @@ void test_apply_in_volume() {
       const auto expected =
           expected_filtered<Dim, Dim>(mesh, initial_vars, kFilterHalfPower);
       CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
-
-      auto backing_vars = initial_vars;
-      auto view = backing_vars.template reference_with_different_prefixes<
-          Variables<TagList<Dim>>>();
-      const auto* const original_data = backing_vars.data();
-      REQUIRE_FALSE(view.is_owning());
-      filter.apply_in_volume(make_not_null(&view), mesh, std::nullopt,
-                             std::nullopt);
-      CHECK_FALSE(view.is_owning());
-      CHECK(view.data() == original_data);
-      CHECK_VARIABLES_CUSTOM_APPROX(backing_vars, expected, custom_approx);
+      TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+          initial_vars, expected,
+          [&](const auto view) {
+            filter.apply_in_volume(view, mesh, std::nullopt, std::nullopt);
+          },
+          custom_approx);
     }
   }
 }
@@ -375,17 +371,12 @@ Variables<TagList<Dim>> filter_boundary_with_reference_check(
                            std::nullopt);
   CHECK(face_vars.is_owning());
 
-  auto backing_vars = initial_face_vars;
-  auto view = backing_vars.template reference_with_different_prefixes<
-      Variables<TagList<Dim>>>();
-  const auto* const original_data = backing_vars.data();
-  REQUIRE_FALSE(view.is_owning());
-  filter.apply_on_boundary(make_not_null(&view), face_mesh, std::nullopt,
-                           std::nullopt);
-  CHECK_FALSE(view.is_owning());
-  CHECK(view.data() == original_data);
-  CHECK_VARIABLES_CUSTOM_APPROX(backing_vars, face_vars,
-                                Approx::custom().epsilon(5.0e-13));
+  TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+      initial_face_vars, face_vars,
+      [&](const auto view) {
+        filter.apply_on_boundary(view, face_mesh, std::nullopt, std::nullopt);
+      },
+      Approx::custom().epsilon(5.0e-13));
   return face_vars;
 }
 
