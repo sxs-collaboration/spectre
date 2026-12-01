@@ -21,8 +21,7 @@ spectre_unload_modules() {
     module unload libxsmm/1.17
     module unload yaml-cpp/0.7.0
     module unload libffi/3.4.5
-    module unload python/3.12.4
-    module unload python/spectre-python-2025.08.19
+    module unload python/3.12
     module unload llvm/18.1.8
     module unload libbacktrace/2024.07.09
     module unload yasm/1.3.0
@@ -48,8 +47,7 @@ spectre_load_modules() {
     module load libxsmm/1.17
     module load yaml-cpp/0.7.0
     module load libffi/3.4.5
-    module load python/3.12.4
-    module load python/spectre-python-2025.08.19
+    module load python/3.12
     module load llvm/18.1.8
     module load libbacktrace/2024.07.09
     module load yasm/1.3.0
