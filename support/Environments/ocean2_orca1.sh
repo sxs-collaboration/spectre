@@ -12,7 +12,7 @@ spectre_unload_modules() {
     module unload intel/mpi/2021.16
     module unload git/2.43.0
     module unload cmake/3.24.2
-    module unload python/3.12.4
+    module unload python/3.12
     module unload orca1/openblas/0.3.27
     module unload orca1/boost/1.85.0
     module unload orca1/gsl/2.8
@@ -30,7 +30,7 @@ spectre_load_modules() {
     module load intel/mpi/2021.16
     module load git/2.43.0
     module load cmake/3.24.2
-    module load python/3.12.4
+    module load python/3.12
     module load orca1/openblas/0.3.27
     module load orca1/boost/1.85.0
     module load orca1/gsl/2.8
