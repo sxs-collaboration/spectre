@@ -91,6 +91,11 @@ namespace domain::creators {
  * The interfaces between the cubed cylinders and the cylinders, and between
  * the cylinders and the innermost spherical shell, are non-conforming.
  *
+ * By default the deformed-cube wedges have the same refinement as their
+ * central cube in the directions tangent to the cube. With `CoarsenWedges` they
+ * are one refinement level coarser in those directions, so that the resolution
+ * decreases from the central cubes outward.
+ *
  * The `Bulge` option selects the maps for the deformed-cube wedges and the
  * hollow cylinders. When `false`, the wedges are extruded 2D wedges, so their
  * outer faces lie on a circular cylinder of radius `WedgeOuterRadius`. When
@@ -261,23 +266,26 @@ class BinaryNeutronStars : public DomainCreator<3> {
    *
    * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
    * value used for all groups. This sets the grid points in all three
-   * directions of the central cube, and in the directions tangent to the outer
-   * face of the four surrounding deformed-cube wedges.
+   * directions of the central cube, and, unless `WedgeInitialGridPoints` is
+   * specified, in the \f$x\f$ and angular directions of the four surrounding
+   * deformed-cube wedges.
    */
   struct CubeInitialGridPoints {
     using type = std::variant<size_t, std::array<size_t, 4>>;
     static constexpr Options::String help = {
         "Initial number of grid points for each cubed-cylinder group, ordered "
         "[BLeft, BRight, ALeft, ARight], or a single value used for all "
-        "groups. Sets all directions of the central cube and the directions "
-        "tangent to the outer face of the surrounding deformed-cube wedges."};
+        "groups. Sets all directions of the central cube and, unless "
+        "WedgeInitialGridPoints is specified, the x and angular directions of "
+        "the surrounding deformed-cube wedges."};
   };
   /*!
    * \brief Initial \f$x\f$ refinement for each cubed-cylinder group
    *
    * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
    * value used for all groups. This sets the \f$x\f$ refinement of both the
-   * central cube and the four surrounding deformed-cube wedges.
+   * central cube and the four surrounding deformed-cube wedges (one level
+   * lower in the wedges if `CoarsenWedges` is `true`).
    */
   struct CubeInitialXRefinement {
     using type = std::variant<size_t, std::array<size_t, 4>>;
@@ -285,7 +293,7 @@ class BinaryNeutronStars : public DomainCreator<3> {
         "Initial x refinement for each cubed-cylinder group, ordered [BLeft, "
         "BRight, ALeft, ARight], or a single value used for all groups. "
         "Applies to both the central cube and the surrounding deformed-cube "
-        "wedges."};
+        "wedges (one level lower in the wedges if CoarsenWedges is true)."};
   };
   /*!
    * \brief Initial \f$y\f$ and \f$z\f$ refinement for each cubed-cylinder
@@ -294,7 +302,8 @@ class BinaryNeutronStars : public DomainCreator<3> {
    * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
    * value used for all groups. This sets the \f$y\f$ and \f$z\f$ refinement
    * of the central cube and the angular refinement of the four surrounding
-   * deformed-cube wedges.
+   * deformed-cube wedges (one level lower in the wedges if `CoarsenWedges` is
+   * `true`). Neighboring groups may differ by at most one level.
    */
   struct CubeInitialYZRefinement {
     using type = std::variant<size_t, std::array<size_t, 4>>;
@@ -302,7 +311,9 @@ class BinaryNeutronStars : public DomainCreator<3> {
         "Initial y/z refinement for each cubed-cylinder group, ordered [BLeft, "
         "BRight, ALeft, ARight], or a single value used for all groups. "
         "Applies to the central cube and to the angular direction of the "
-        "surrounding deformed-cube wedges."};
+        "surrounding deformed-cube wedges (one level lower in the wedges if "
+        "CoarsenWedges is true). Neighboring groups may differ by at most one "
+        "level."};
   };
   /*!
    * \brief Initial number of radial grid points for the deformed-cube wedges
@@ -321,6 +332,44 @@ class BinaryNeutronStars : public DomainCreator<3> {
     static constexpr Options::String help = {
         "Initial radial refinement for the deformed-cube wedges surrounding "
         "the central cubes."};
+  };
+  /*!
+   * \brief Whether the deformed-cube wedges are one refinement level coarser
+   * than the central cube of their group
+   *
+   * \warning DG-subcell does not support elements with more than one neighbor
+   * in a direction, so with `CoarsenWedges: true` the wedges must be DG-only
+   * (e.g. by adding the `Wedges` block group to `OnlyDgBlocksAndGroups`).
+   */
+  struct CoarsenWedges {
+    using type = bool;
+    static constexpr Options::String help = {
+        "If true, the x and angular refinement of the deformed-cube wedges are "
+        "one level lower than the x and y/z refinement, respectively, of the "
+        "central cube of their group. Both cube refinements must then be at "
+        "least 1. When using DG-subcell, the wedges must be DG-only."};
+  };
+  /*!
+   * \brief Initial number of grid points in the \f$x\f$ and angular
+   * directions of the deformed-cube wedges for each cubed-cylinder group
+   *
+   * One entry per group, ordered [BLeft, BRight, ALeft, ARight], or a single
+   * value used for all groups. `Auto` uses `CubeInitialGridPoints`. The number
+   * of radial grid points of the wedges is set by
+   * `WedgePrismInitialRadialGridPoints`.
+   *
+   * \warning If the wedges have a different number of grid points than the
+   * central cubes, the wedges must be DG-only (see `CoarsenWedges`).
+   */
+  struct WedgeInitialGridPoints {
+    using type = Options::Auto<std::variant<size_t, std::array<size_t, 4>>>;
+    static constexpr Options::String help = {
+        "Initial number of grid points in the x and angular directions of the "
+        "deformed-cube wedges for each cubed-cylinder group, ordered [BLeft, "
+        "BRight, ALeft, ARight], or a single value used for all groups. Auto "
+        "uses CubeInitialGridPoints. When using DG-subcell and the wedges have "
+        "a different number of grid points than the central cubes, the wedges "
+        "must be DG-only."};
   };
   /*!
    * \brief Initial number of grid points for the filled and hollow cylinders
@@ -500,7 +549,8 @@ class BinaryNeutronStars : public DomainCreator<3> {
           XAxisPoints, WedgeInnerRadius, WedgeOuterRadius, CylinderOuterRadius,
           OuterRadius, CubeInitialGridPoints, CubeInitialXRefinement,
           CubeInitialYZRefinement, WedgePrismInitialRadialGridPoints,
-          WedgePrismInitialRadialRefinement, CylinderInitialRadialGridPoints,
+          WedgePrismInitialRadialRefinement, CoarsenWedges,
+          WedgeInitialGridPoints, CylinderInitialRadialGridPoints,
           CylinderInitialRadialRefinement, CylinderLogMapStrength,
           B2InitialAngularGridPoints, HollowCylinderInitialAngularGridPoints,
           SphericalShellsInitialRadialRefinement,
@@ -533,8 +583,10 @@ class BinaryNeutronStars : public DomainCreator<3> {
       const CubeInitialXRefinement::type& cube_x_refinement,
       const CubeInitialYZRefinement::type& cube_yz_refinement,
       size_t wedge_prism_radial_grid_points,
-      size_t wedge_prism_radial_refinement, size_t cylinder_radial_grid_points,
-      size_t cylinder_radial_refinement,
+      size_t wedge_prism_radial_refinement, bool coarsen_wedges,
+      const std::optional<std::variant<size_t, std::array<size_t, 4>>>&
+          wedge_grid_points,
+      size_t cylinder_radial_grid_points, size_t cylinder_radial_refinement,
       std::optional<double> cylinder_log_map_strength,
       size_t b2_angular_grid_points,
       std::array<size_t, 2> hollow_cylinder_angular_grid_points,
@@ -633,6 +685,8 @@ class BinaryNeutronStars : public DomainCreator<3> {
   std::array<size_t, 4> cube_yz_refinement_{};
   size_t wedge_prism_radial_grid_points_{};
   size_t wedge_prism_radial_refinement_{};
+  bool coarsen_wedges_{};
+  std::array<size_t, 4> wedge_grid_points_{};
   size_t cylinder_radial_grid_points_{};
   size_t cylinder_radial_refinement_{};
   std::optional<double> cylinder_log_map_strength_{};
