@@ -181,9 +181,9 @@ struct EvolutionMetavars {
       evolution::Actions::RunEventsAndDenseTriggers<tmpl::list<>>,
       Actions::MutateApply<UpdateU<system>>,
       Actions::MutateApply<ChangeTimeStepperOrder<system>>,
+      dg::Actions::SpectralFilter<volume_dim, typename system::volume_vars>,
       Actions::MutateApply<CleanHistory<system>>,
-      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>,
-      dg::Actions::SpectralFilter<volume_dim, typename system::volume_vars>>>;
+      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>>>;
 
   using const_global_cache_tags =
       tmpl::list<evolution::initial_data::Tags::InitialData>;

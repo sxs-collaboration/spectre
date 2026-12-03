@@ -211,11 +211,11 @@ struct EvolutionMetavars {
           volume_dim, use_dg_element_collection>,
       imex::Actions::DoImplicitStep<system>,
       Actions::MutateApply<ChangeTimeStepperOrder<system>>,
+      dg::Actions::SpectralFilter<volume_dim,
+                                  typename system::variables_tag::tags_list>,
       Actions::MutateApply<CleanHistory<system>>,
       Actions::MutateApply<imex::CleanHistory<system>>,
       Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>,
-      dg::Actions::SpectralFilter<volume_dim,
-                                  typename system::variables_tag::tags_list>,
       Actions::MutateApply<typename RadiationTransport::M1Grey::
                                ComputeM1Closure<neutrino_species>>>>;
 

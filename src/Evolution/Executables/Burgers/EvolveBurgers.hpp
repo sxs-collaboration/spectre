@@ -240,14 +240,14 @@ struct EvolutionMetavars {
       evolution::dg::Actions::ApplyLtsBoundaryCorrections<
           volume_dim, use_dg_element_collection>,
       Actions::MutateApply<ChangeTimeStepperOrder<system>>,
+      dg::Actions::SpectralFilter<volume_dim,
+                                  typename system::variables_tag::tags_list>,
       tmpl::conditional_t<use_dg_subcell,
                           evolution::dg::subcell::Actions::TciAndRollback<
                               Burgers::subcell::TciOnDgGrid, tmpl::list<>>,
                           tmpl::list<>>,
       Actions::MutateApply<CleanHistory<system>>,
-      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>,
-      dg::Actions::SpectralFilter<volume_dim,
-                                  typename system::variables_tag::tags_list>>>;
+      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>>>;
 
   using dg_subcell_step_actions = tmpl::flatten<tmpl::list<
       evolution::dg::subcell::Actions::SelectNumericalMethod,
