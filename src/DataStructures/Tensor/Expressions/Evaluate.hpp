@@ -380,9 +380,10 @@ reordered_lhs_tensorindex_values(
  * generic spatial index is used for a spacetime index and the component is a
  * time component.
  *
- * Everything is computed at compile time. `tenex::evaluate` uses the member
- * functions at runtime for vector data types and in constant expressions (as
- * template arguments) for device-capable data types.
+ * Everything is computed at compile time. `tenex::evaluate` uses
+ * `evaluated_storage_indices` and `rhs_multi_index` in constant expressions (as
+ * template arguments) for device-capable data types and at runtime otherwise
+ * (e.g. for vector data types and `std::complex<double>`).
  */
 template <typename LhsTensorType, typename RhsExpression,
           typename... LhsTensorIndices>
@@ -416,12 +417,16 @@ struct LhsComponentMap {
   static constexpr auto lhs_time_index_positions =
       get_time_index_positions<reordered_lhs_tensorindex_list>();
 
-  /// Whether the LHS component with storage index `storage_index` is evaluated
-  static constexpr bool is_evaluated(const size_t storage_index) {
-    return is_evaluated_lhs_multi_index(
-        LhsTensorType::structure::get_canonical_tensor_index(storage_index),
-        lhs_spatial_spacetime_index_positions, lhs_time_index_positions);
-  }
+  /// Whether each LHS component, by storage index, is evaluated
+  static constexpr std::array<bool, LhsTensorType::size()> evaluated = []() {
+    std::array<bool, LhsTensorType::size()> result{};
+    for (size_t i = 0; i < LhsTensorType::size(); ++i) {
+      gsl::at(result, i) = is_evaluated_lhs_multi_index(
+          LhsTensorType::structure::get_canonical_tensor_index(i),
+          lhs_spatial_spacetime_index_positions, lhs_time_index_positions);
+    }
+    return result;
+  }();
 
   /// The multi-index of the RHS expression that the evaluated LHS component
   /// with storage index `storage_index` is computed from
@@ -439,6 +444,29 @@ struct LhsComponentMap {
     }
     return result;
   }
+
+  /// The number of evaluated LHS components
+  static constexpr size_t num_evaluated = []() {
+    size_t result = 0;
+    for (const bool component_is_evaluated : evaluated) {
+      result += component_is_evaluated ? 1 : 0;
+    }
+    return result;
+  }();
+
+  /// The storage indices of the evaluated LHS components
+  static constexpr std::array<size_t, num_evaluated> evaluated_storage_indices =
+      []() {
+        std::array<size_t, num_evaluated> result{};
+        size_t j = 0;
+        for (size_t i = 0; i < LhsTensorType::size(); ++i) {
+          if (gsl::at(evaluated, i)) {
+            gsl::at(result, j) = i;
+            ++j;
+          }
+        }
+        return result;
+      }();
 };
 
 /*!
@@ -559,15 +587,15 @@ struct AssignToTensor {
 };
 
 /// \cond
-template <typename ComponentMap, size_t StorageIndex, typename Assigner,
-          typename RhsExpression>
-SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_component(
-    const Assigner& assigner, const RhsExpression& rhs_expression) {
-  if constexpr (ComponentMap::is_evaluated(StorageIndex)) {
-    assigner.template assign<StorageIndex>(
-        rhs_expression
-            .template get<ComponentMap::rhs_multi_index(StorageIndex)>());
-  }
+template <typename ComponentMap, typename Assigner, typename RhsExpression,
+          size_t... Is>
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_components_impl(
+    const Assigner& assigner, const RhsExpression& rhs_expression,
+    const std::index_sequence<Is...>& /*meta*/) {
+  (assigner.template assign<ComponentMap::evaluated_storage_indices[Is]>(
+       rhs_expression.template get<ComponentMap::rhs_multi_index(
+           ComponentMap::evaluated_storage_indices[Is])>()),
+   ...);
 }
 /// \endcond
 
@@ -587,13 +615,12 @@ SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_component(
  *
  * This is for internal use only. See `tenex::evaluate` and use it, instead.
  */
-template <typename ComponentMap, typename Assigner, typename RhsExpression,
-          size_t... StorageIndices>
+template <typename ComponentMap, typename Assigner, typename RhsExpression>
 SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_components(
-    const Assigner& assigner, const RhsExpression& rhs_expression,
-    const std::index_sequence<StorageIndices...>& /*storage_indices*/) {
-  (evaluate_component<ComponentMap, StorageIndices>(assigner, rhs_expression),
-   ...);
+    const Assigner& assigner, const RhsExpression& rhs_expression) {
+  evaluate_components_impl<ComponentMap>(
+      assigner, rhs_expression,
+      std::make_index_sequence<ComponentMap::num_evaluated>{});
 }
 
 /*!
@@ -670,30 +697,27 @@ void evaluate_impl(
 
   using component_map = LhsComponentMap<lhs_tensor_type, rhs_expression_type,
                                         LhsTensorIndices...>;
-  for (size_t i = 0; i < lhs_tensor_type::size(); i++) {
-    if (component_map::is_evaluated(i)) {
-      const auto rhs_multi_index = component_map::rhs_multi_index(i);
-      // The expression will either be evaluated as one whole expression
-      // or it will be split up into subtrees that are evaluated one at a time.
-      // See the section on splitting in the documentation for the
-      // `TensorExpression` class to understand the logic and terminology used
-      // in this control flow below.
-      if constexpr (EvaluateSubtrees) {
-        // the expression is split up, so evaluate subtrees at splits
-        (~rhs_tensorexpression)
-            .evaluate_primary_subtree((*lhs_tensor)[i], rhs_multi_index);
-        if constexpr (not rhs_expression_type::is_primary_start) {
-          // the root expression type is not the starting point of a leg, so it
-          // has not yet been evaluated, so now we evaluate this last leg of the
-          // expression at the root of the tree
-          (*lhs_tensor)[i] =
-              (~rhs_tensorexpression)
-                  .get_primary((*lhs_tensor)[i], rhs_multi_index);
-        }
-      } else {
-        // the expression is not split up, so evaluate full expression
-        (*lhs_tensor)[i] = (~rhs_tensorexpression).get(rhs_multi_index);
+  for (const size_t i : component_map::evaluated_storage_indices) {
+    const auto rhs_multi_index = component_map::rhs_multi_index(i);
+    // The expression will either be evaluated as one whole expression
+    // or it will be split up into subtrees that are evaluated one at a time.
+    // See the section on splitting in the documentation for the
+    // `TensorExpression` class to understand the logic and terminology used
+    // in this control flow below.
+    if constexpr (EvaluateSubtrees) {
+      // the expression is split up, so evaluate subtrees at splits
+      (~rhs_tensorexpression)
+          .evaluate_primary_subtree((*lhs_tensor)[i], rhs_multi_index);
+      if constexpr (not rhs_expression_type::is_primary_start) {
+        // the root expression type is not the starting point of a leg, so it
+        // has not yet been evaluated, so now we evaluate this last leg of the
+        // expression at the root of the tree
+        (*lhs_tensor)[i] = (~rhs_tensorexpression)
+                               .get_primary((*lhs_tensor)[i], rhs_multi_index);
       }
+    } else {
+      // the expression is not split up, so evaluate full expression
+      (*lhs_tensor)[i] = (~rhs_tensorexpression).get(rhs_multi_index);
     }
   }
 }
@@ -881,8 +905,7 @@ SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate(
       detail::LhsComponentMap<lhs_tensor_type, rhs_expression_type,
                               std::decay_t<decltype(LhsTensorIndices)>...>>(
       detail::AssignToTensor<lhs_tensor_type>{&*lhs_tensor},
-      ~rhs_tensorexpression,
-      std::make_index_sequence<lhs_tensor_type::size()>{});
+      ~rhs_tensorexpression);
 }
 /// \endcond
 
