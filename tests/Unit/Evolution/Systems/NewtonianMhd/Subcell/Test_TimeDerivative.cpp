@@ -1,7 +1,6 @@
 // Distributed under the MIT License.
 // See LICENSE.txt for details.
 
-#include "Evolution/Systems/NewtonianMhd/Sources/LaneEmdenGravitationalField.hpp"
 #include "Framework/TestingFramework.hpp"
 
 #include <array>
@@ -36,12 +35,14 @@
 #include "Evolution/DgSubcell/Tags/GhostDataForReconstruction.hpp"
 #include "Evolution/DgSubcell/Tags/Mesh.hpp"
 #include "Evolution/DiscontinuousGalerkin/MortarTags.hpp"
+#include "Evolution/DiscontinuousGalerkin/NumberOfSubcellPoints.hpp"
 #include "Evolution/Systems/NewtonianMhd/BoundaryCorrections/Factory.hpp"
 #include "Evolution/Systems/NewtonianMhd/ConservativeFromPrimitive.hpp"
 #include "Evolution/Systems/NewtonianMhd/FiniteDifference/AoWeno.hpp"
 #include "Evolution/Systems/NewtonianMhd/FiniteDifference/MonotonisedCentral.hpp"
 #include "Evolution/Systems/NewtonianMhd/FiniteDifference/Tag.hpp"
 #include "Evolution/Systems/NewtonianMhd/Sources/Factory.hpp"
+#include "Evolution/Systems/NewtonianMhd/Sources/LaneEmdenGravitationalField.hpp"
 #include "Evolution/Systems/NewtonianMhd/Subcell/TimeDerivative.hpp"
 #include "Evolution/Systems/NewtonianMhd/System.hpp"
 #include "Evolution/Systems/NewtonianMhd/Tags.hpp"
@@ -184,7 +185,8 @@ std::array<double, 3> test(const size_t num_dg_pts) {
   const double time = 0.0;
   const Mesh<dim> dg_mesh{num_dg_pts, Spectral::Basis::Legendre,
                           Spectral::Quadrature::GaussLobatto};
-  const Mesh<dim> subcell_mesh = evolution::dg::subcell::fd::mesh(dg_mesh);
+  const Mesh<dim> subcell_mesh = evolution::dg::subcell::fd::mesh(
+      dg_mesh, evolution::dg::auto_number_of_subcell_points_coefficients);
   const auto cell_centered_coords =
       (*grid_to_inertial_map)(element_map(logical_coordinates(subcell_mesh)));
 
