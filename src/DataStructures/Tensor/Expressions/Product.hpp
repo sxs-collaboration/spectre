@@ -175,7 +175,8 @@ struct OuterProduct<T1, T2, IndexList1<Indices1...>, IndexList2<Indices2...>,
   static constexpr bool primary_subtree_contains_primary_start =
       is_primary_start or primary_child_subtree_contains_primary_start;
 
-  OuterProduct(T1 t1, T2 t2) : t1_(std::move(t1)), t2_(std::move(t2)) {}
+  constexpr OuterProduct(T1 t1, T2 t2)
+      : t1_(std::move(t1)), t2_(std::move(t2)) {}
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree
@@ -454,7 +455,7 @@ struct OuterProduct<T1, T2, IndexList1<Indices1...>, IndexList2<Indices2...>,
 /// \return the tensor expression representing the product of two tensor
 /// expressions
 template <typename T1, typename T2, typename ArgsList1, typename ArgsList2>
-SPECTRE_ALWAYS_INLINE auto operator*(
+SPECTRE_ALWAYS_INLINE constexpr auto operator*(
     const TensorExpression<T1, typename T1::type, typename T1::symmetry,
                            typename T1::index_list, ArgsList1>& t1,
     const TensorExpression<T2, typename T2::type, typename T2::symmetry,
@@ -476,28 +477,28 @@ SPECTRE_ALWAYS_INLINE auto operator*(
 /// \return the tensor expression representing the product of the tensor
 /// expression and the number
 template <typename T, typename N, Requires<std::is_arithmetic_v<N>> = nullptr>
-SPECTRE_ALWAYS_INLINE auto operator*(
+SPECTRE_ALWAYS_INLINE constexpr auto operator*(
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t,
     const N number) {
   return t * tenex::NumberAsExpression(number);
 }
 template <typename T, typename N, Requires<std::is_arithmetic_v<N>> = nullptr>
-SPECTRE_ALWAYS_INLINE auto operator*(
+SPECTRE_ALWAYS_INLINE constexpr auto operator*(
     const N number,
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t) {
   return t * tenex::NumberAsExpression(number);
 }
 template <typename T, typename N>
-SPECTRE_ALWAYS_INLINE auto operator*(
+SPECTRE_ALWAYS_INLINE constexpr auto operator*(
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t,
     const std::complex<N>& number) {
   return t * tenex::NumberAsExpression(number);
 }
 template <typename T, typename N>
-SPECTRE_ALWAYS_INLINE auto operator*(
+SPECTRE_ALWAYS_INLINE constexpr auto operator*(
     const std::complex<N>& number,
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t) {

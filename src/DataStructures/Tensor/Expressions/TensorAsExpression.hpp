@@ -273,7 +273,7 @@ struct TensorAsExpression<Tensor<X, Symm<SymmValues...>, IndexList<Indices...>>,
       is_primary_start;
 
   /// Construct an expression from a Tensor
-  explicit TensorAsExpression(
+  constexpr explicit TensorAsExpression(
       const Tensor<X, Symm<SymmValues...>, IndexList<Indices...>>& t)
       : t_(&t) {}
 

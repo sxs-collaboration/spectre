@@ -331,7 +331,7 @@ struct TensorExpression<Derived, DataType, Symm, tmpl::list<Indices...>,
   ///
   /// \returns const TensorExpression<Derived, DataType, Symm, IndexList,
   /// ArgsList<Args...>>&
-  SPECTRE_ALWAYS_INLINE const auto& operator~() const {
+  SPECTRE_ALWAYS_INLINE constexpr const auto& operator~() const {
     return static_cast<const Derived&>(*this);
   }
   /// @}
@@ -339,6 +339,6 @@ struct TensorExpression<Derived, DataType, Symm, tmpl::list<Indices...>,
  protected:
   // Only derived classes can be constructed. This isn't a virtual destructor
   // because vtables require special handling to work in device code
-  TensorExpression() = default;
+  constexpr TensorExpression() = default;
 };
 /// @}
