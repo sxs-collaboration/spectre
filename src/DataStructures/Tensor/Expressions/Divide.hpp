@@ -155,7 +155,7 @@ struct Divide
   static constexpr bool primary_subtree_contains_primary_start =
       is_primary_start or primary_child_subtree_contains_primary_start;
 
-  Divide(T1 t1, T2 t2) : t1_(std::move(t1)), t2_(std::move(t2)) {}
+  constexpr Divide(T1 t1, T2 t2) : t1_(std::move(t1)), t2_(std::move(t2)) {}
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree
@@ -344,7 +344,7 @@ struct Divide
 /// \param t1 the tensor expression numerator
 /// \param t2 the rank 0 tensor expression denominator
 template <typename T1, typename T2, typename... Args2>
-SPECTRE_ALWAYS_INLINE auto operator/(
+SPECTRE_ALWAYS_INLINE constexpr auto operator/(
     const TensorExpression<T1, typename T1::type, typename T1::symmetry,
                            typename T1::index_list, typename T1::args_list>& t1,
     const TensorExpression<T2, typename T2::type, typename T2::symmetry,
@@ -364,14 +364,14 @@ SPECTRE_ALWAYS_INLINE auto operator/(
 /// \return the tensor expression representing the quotient of the tensor
 /// expression over the number
 template <typename T, typename N, Requires<std::is_arithmetic_v<N>> = nullptr>
-SPECTRE_ALWAYS_INLINE auto operator/(
+SPECTRE_ALWAYS_INLINE constexpr auto operator/(
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t,
     const N number) {
   return t * tenex::NumberAsExpression(1.0 / number);
 }
 template <typename T, typename N>
-SPECTRE_ALWAYS_INLINE auto operator/(
+SPECTRE_ALWAYS_INLINE constexpr auto operator/(
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t,
     const std::complex<N>& number) {
@@ -389,14 +389,14 @@ SPECTRE_ALWAYS_INLINE auto operator/(
 /// \return the tensor expression representing the quotient of the number over
 /// the tensor expression
 template <typename T, typename N, Requires<std::is_arithmetic_v<N>> = nullptr>
-SPECTRE_ALWAYS_INLINE auto operator/(
+SPECTRE_ALWAYS_INLINE constexpr auto operator/(
     const N number,
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t) {
   return tenex::NumberAsExpression(number) / t;
 }
 template <typename T, typename N>
-SPECTRE_ALWAYS_INLINE auto operator/(
+SPECTRE_ALWAYS_INLINE constexpr auto operator/(
     const std::complex<N>& number,
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t) {

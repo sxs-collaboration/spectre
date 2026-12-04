@@ -104,7 +104,7 @@ struct Negate
   static constexpr bool primary_subtree_contains_primary_start =
       is_primary_start or primary_child_subtree_contains_primary_start;
 
-  Negate(T t) : t_(std::move(t)) {}
+  constexpr Negate(T t) : t_(std::move(t)) {}
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree
@@ -223,7 +223,7 @@ struct Negate
 /// \param t the tensor expression
 /// \return the tensor expression representing the negation of `t`
 template <typename T>
-SPECTRE_ALWAYS_INLINE auto operator-(
+SPECTRE_ALWAYS_INLINE constexpr auto operator-(
     const TensorExpression<T, typename T::type, typename T::symmetry,
                            typename T::index_list, typename T::args_list>& t) {
   return tenex::Negate<T>(~t);
