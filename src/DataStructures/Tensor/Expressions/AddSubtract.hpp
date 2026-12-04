@@ -25,6 +25,7 @@
 #include "DataStructures/Tensor/Expressions/TimeIndex.hpp"
 #include "Utilities/Algorithm.hpp"
 #include "Utilities/ForceInline.hpp"
+#include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/MakeArray.hpp"
 #include "Utilities/Requires.hpp"
 #include "Utilities/TMPL.hpp"
@@ -491,9 +492,10 @@ struct AddSub<T1, T2, ArgsList1<Args1...>, ArgsList2<Args2...>, Sign>
   ///
   /// \param op1_multi_index the multi-index of the left operand
   /// \return the second operand's multi-index
-  SPECTRE_ALWAYS_INLINE std::array<size_t, num_tensor_indices_op2>
+  SPECTRE_ALWAYS_INLINE static constexpr std::array<size_t,
+                                                    num_tensor_indices_op2>
   get_op2_multi_index(
-      const std::array<size_t, num_tensor_indices>& op1_multi_index) const {
+      const std::array<size_t, num_tensor_indices>& op1_multi_index) {
     if constexpr (ops_have_generic_indices_at_same_positions) {
       if constexpr (op1_spatial_spacetime_index_positions.size() != 0 or
                     op2_spatial_spacetime_index_positions.size() != 0) {
@@ -645,6 +647,18 @@ struct AddSub<T1, T2, ArgsList1<Args1...>, ArgsList2<Args2...>, Sign>
       const std::array<size_t, num_tensor_indices>& result_multi_index) const {
     return add_or_subtract(result_multi_index,
                            get_op2_multi_index(result_multi_index));
+  }
+
+  /// The value of the component at the compile-time multi-index `MultiIndex`
+  template <std::array<size_t, num_tensor_indices> MultiIndex>
+  SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION decltype(auto) get() const {
+    if constexpr (Sign == 1) {
+      return t1_.template get<MultiIndex>() +
+             t2_.template get<get_op2_multi_index(MultiIndex)>();
+    } else {
+      return t1_.template get<MultiIndex>() -
+             t2_.template get<get_op2_multi_index(MultiIndex)>();
+    }
   }
 
   /// \brief Helper for evaluating the LHS Tensor's result component at this

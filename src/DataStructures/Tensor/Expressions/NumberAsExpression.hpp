@@ -10,6 +10,7 @@
 #include "DataStructures/Tensor/Expressions/DataTypeSupport.hpp"
 #include "DataStructures/Tensor/Expressions/TensorExpression.hpp"
 #include "Utilities/ForceInline.hpp"
+#include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/TMPL.hpp"
 
 namespace tenex {
@@ -126,6 +127,12 @@ struct NumberAsExpression
   /// \return the number represented by this expression
   SPECTRE_ALWAYS_INLINE type
   get(const std::array<size_t, num_tensor_indices>& /*multi_index*/) const {
+    return number_;
+  }
+
+  /// \brief Returns the number represented by the expression
+  template <std::array<size_t, num_tensor_indices> MultiIndex>
+  SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION type get() const {
     return number_;
   }
 

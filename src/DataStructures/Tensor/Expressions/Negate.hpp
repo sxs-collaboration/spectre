@@ -15,6 +15,7 @@
 #include "DataStructures/Tensor/Expressions/TensorExpression.hpp"
 #include "Utilities/ForceInline.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/TMPL.hpp"
 
 namespace tenex {
@@ -150,6 +151,12 @@ struct Negate
   SPECTRE_ALWAYS_INLINE decltype(auto) get(
       const std::array<size_t, num_tensor_indices>& multi_index) const {
     return -t_.get(multi_index);
+  }
+
+  /// The value of the component at the compile-time multi-index `MultiIndex`
+  template <std::array<size_t, num_tensor_indices> MultiIndex>
+  SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION decltype(auto) get() const {
+    return -t_.template get<MultiIndex>();
   }
 
   /// \brief Return the value of the component of the negated tensor expression
