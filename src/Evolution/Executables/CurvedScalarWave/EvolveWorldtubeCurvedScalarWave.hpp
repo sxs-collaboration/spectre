@@ -257,10 +257,10 @@ struct EvolutionMetavars {
       Actions::MutateApply<RecordTimeStepperData<system>>,
       evolution::Actions::RunEventsAndDenseTriggers<tmpl::list<>>,
       Actions::MutateApply<UpdateU<system>>,
-      Actions::MutateApply<CleanHistory<system>>,
-      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>,
       dg::Actions::SpectralFilter<volume_dim,
-                                  typename system::variables_tag::tags_list>>>;
+                                  typename system::variables_tag::tags_list>,
+      Actions::MutateApply<CleanHistory<system>>,
+      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>>>;
 
   using const_global_cache_tags = tmpl::list<
       CurvedScalarWave::Tags::BackgroundSpacetime<BackgroundSpacetime>,

@@ -451,10 +451,10 @@ struct ScalarTensorTemplateBase {
       evolution::dg::Actions::ApplyLtsBoundaryCorrections<
           volume_dim, use_dg_element_collection>,
       Actions::MutateApply<ChangeTimeStepperOrder<system>>,
-      Actions::MutateApply<CleanHistory<system>>,
-      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>,
       dg::Actions::SpectralFilter<volume_dim,
-                                  typename system::variables_tag::tags_list>>;
+                                  typename system::variables_tag::tags_list>,
+      Actions::MutateApply<CleanHistory<system>>,
+      Actions::MutateApply<evolution::dg::CleanMortarHistory<volume_dim>>>;
 
   template <bool UseControlSystems>
   using initialization_actions = tmpl::list<
