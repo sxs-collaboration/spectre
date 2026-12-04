@@ -104,7 +104,6 @@ struct NumberAsExpression
       is_primary_start;
 
   NumberAsExpression(const type& number) : number_(number) {}
-  ~NumberAsExpression() override = default;
 
   // This expression does not represent a tensor, nor does it have any children,
   // so we should never need to assert that the LHS `Tensor` is not equal to the
