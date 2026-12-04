@@ -105,7 +105,6 @@ struct Negate
       is_primary_start or primary_child_subtree_contains_primary_start;
 
   Negate(T t) : t_(std::move(t)) {}
-  ~Negate() override = default;
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree

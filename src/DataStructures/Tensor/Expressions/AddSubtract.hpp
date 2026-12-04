@@ -439,7 +439,6 @@ struct AddSub<T1, T2, ArgsList1<Args1...>, ArgsList2<Args2...>, Sign>
       is_primary_start or primary_child_subtree_contains_primary_start;
 
   AddSub(T1 t1, T2 t2) : t1_(std::move(t1)), t2_(std::move(t2)) {}
-  ~AddSub() override = default;
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree

@@ -276,7 +276,6 @@ struct TensorAsExpression<Tensor<X, Symm<SymmValues...>, IndexList<Indices...>>,
   explicit TensorAsExpression(
       const Tensor<X, Symm<SymmValues...>, IndexList<Indices...>>& t)
       : t_(&t) {}
-  ~TensorAsExpression() override = default;
 
   /// \brief Assert that the LHS tensor of the equation is not equal to the
   /// `Tensor` represented by this expression
