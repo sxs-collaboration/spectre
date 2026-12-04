@@ -103,7 +103,7 @@ struct NumberAsExpression
   static constexpr bool primary_subtree_contains_primary_start =
       is_primary_start;
 
-  NumberAsExpression(const type& number) : number_(number) {}
+  constexpr NumberAsExpression(const type& number) : number_(number) {}
 
   // This expression does not represent a tensor, nor does it have any children,
   // so we should never need to assert that the LHS `Tensor` is not equal to the

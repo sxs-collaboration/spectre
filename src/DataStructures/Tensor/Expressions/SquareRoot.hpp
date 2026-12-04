@@ -113,7 +113,7 @@ struct SquareRoot
   static constexpr bool primary_subtree_contains_primary_start =
       is_primary_start or primary_child_subtree_contains_primary_start;
 
-  SquareRoot(T t) : t_(std::move(t)) {}
+  constexpr SquareRoot(T t) : t_(std::move(t)) {}
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree
@@ -249,7 +249,7 @@ struct SquareRoot
 /// \param t the tensor expression of which to take the square root
 template <typename T, typename X, typename Symm, typename IndexList,
           typename... Args>
-SPECTRE_ALWAYS_INLINE auto sqrt(
+SPECTRE_ALWAYS_INLINE constexpr auto sqrt(
     const TensorExpression<T, X, Symm, IndexList, tmpl::list<Args...>>& t) {
   return tenex::SquareRoot<T, Args...>(~t);
 }
