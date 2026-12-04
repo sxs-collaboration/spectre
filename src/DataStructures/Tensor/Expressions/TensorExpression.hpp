@@ -325,8 +325,6 @@ struct TensorExpression<Derived, DataType, Symm, tmpl::list<Indices...>,
   /// The number of tensor indices of the `Derived` class
   static constexpr auto num_tensor_indices = tmpl::size<index_list>::value;
 
-  virtual ~TensorExpression() = 0;
-
   /// @{
   /// Derived is casted down to the derived class. This is enabled by the
   /// [CRTP](https://en.wikipedia.org/wiki/Curiously_recurring_template_pattern)
@@ -337,11 +335,10 @@ struct TensorExpression<Derived, DataType, Symm, tmpl::list<Indices...>,
     return static_cast<const Derived&>(*this);
   }
   /// @}
-};
 
-template <typename Derived, typename DataType, typename Symm,
-          typename... Indices, template <typename...> class ArgsList,
-          typename... Args>
-TensorExpression<Derived, DataType, Symm, tmpl::list<Indices...>,
-                 ArgsList<Args...>>::~TensorExpression() = default;
+ protected:
+  // Only derived classes can be constructed. This isn't a virtual destructor
+  // because vtables require special handling to work in device code
+  TensorExpression() = default;
+};
 /// @}
