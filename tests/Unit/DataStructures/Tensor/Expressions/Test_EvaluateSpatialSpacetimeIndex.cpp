@@ -3,12 +3,18 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <cstddef>
+
 #include "DataStructures/DataVector.hpp"
 #include "DataStructures/Tensor/Expressions/TensorIndex.hpp"
 #include "DataStructures/Tensor/IndexType.hpp"
 #include "DataStructures/Tensor/Symmetry.hpp"
+#include "DataStructures/Tensor/Tensor.hpp"
+#include "Framework/TestHelpers.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank2.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank4.hpp"
+#include "Utilities/Gsl.hpp"
 
 namespace {
 // \brief Test evaluation of tensors where generic spatial indices are used for
@@ -735,6 +741,26 @@ void test_evaluate_spatial_spacetime_index() {
   test_rhs_and_lhs_rank2<DataType>();
   test_rhs_and_lhs_rank4<DataType>();
 }
+
+// Checks the evaluation of expressions of doubles, which uses compile-time
+// multi-indices, against the runtime evaluation
+template <typename Generator>
+void test_compile_time_evaluate(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_evaluate;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto S_ii =
+      make_compile_time_test_tensor<tnsr::ii<double, 3>>(generator);
+  const auto L_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto L_ii =
+      make_compile_time_test_tensor<tnsr::ii<double, 3>>(generator);
+
+  check_compile_time_evaluate<ti::i, ti::j>(L_ii, R_aa(ti::i, ti::j));
+  check_compile_time_evaluate<ti::i, ti::j>(
+      L_aa, R_aa(ti::i, ti::j) + S_ii(ti::j, ti::i));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE(
@@ -742,4 +768,6 @@ SPECTRE_TEST_CASE(
     "[DataStructures][Unit]") {
   test_evaluate_spatial_spacetime_index<double>();
   test_evaluate_spatial_spacetime_index<DataVector>();
+  MAKE_GENERATOR(generator);
+  test_compile_time_evaluate(make_not_null(&generator));
 }

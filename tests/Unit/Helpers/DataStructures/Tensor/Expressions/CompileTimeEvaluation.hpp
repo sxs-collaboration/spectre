@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <random>
+#include <type_traits>
 #include <utility>
 
 #include "DataStructures/Tensor/Tensor.hpp"
@@ -88,4 +89,24 @@ void check_compile_time_get(const Expression& expression) {
               .size()>{});
 }
 
+/// \ingroup TestingFrameworkGroup
+/// \brief Check that `tenex::evaluate` of an expression of doubles, which
+/// evaluates with compile-time multi-indices, gives the same as the runtime
+/// evaluation (`tenex::detail::evaluate_impl`)
+///
+/// \details Both evaluations start from the LHS tensor `initial`, so this also
+/// checks that the LHS components that aren't evaluated (e.g. for concrete
+/// time indices) are left unchanged by both.
+template <auto&... LhsTensorIndices, typename LhsTensor, typename Expression>
+void check_compile_time_evaluate(const LhsTensor& initial,
+                                 const Expression& expression) {
+  LhsTensor compile_time = initial;
+  LhsTensor runtime = initial;
+  ::tenex::evaluate<LhsTensorIndices...>(make_not_null(&compile_time),
+                                         expression);
+  ::tenex::detail::evaluate_impl<false,
+                                 std::decay_t<decltype(LhsTensorIndices)>...>(
+      make_not_null(&runtime), expression);
+  CHECK_ITERABLE_APPROX(compile_time, runtime);
+}
 }  // namespace TestHelpers::tenex

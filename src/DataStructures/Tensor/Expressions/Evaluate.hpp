@@ -28,9 +28,12 @@
 #include "Utilities/Algorithm.hpp"
 #include "Utilities/ContainerHelpers.hpp"
 #include "Utilities/ErrorHandling/Assert.hpp"
+#include "Utilities/ForceInline.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/Requires.hpp"
 #include "Utilities/TMPL.hpp"
+#include "Utilities/TypeTraits/IsDeviceCapable.hpp"
 
 /// \cond
 template <typename X, typename Symm, typename IndexList>
@@ -377,7 +380,9 @@ reordered_lhs_tensorindex_values(
  * generic spatial index is used for a spacetime index and the component is a
  * time component.
  *
- * Everything is computed at compile time.
+ * Everything is computed at compile time. `tenex::evaluate` uses the member
+ * functions at runtime for vector data types and in constant expressions (as
+ * template arguments) for device-capable data types.
  */
 template <typename LhsTensorType, typename RhsExpression,
           typename... LhsTensorIndices>
@@ -540,6 +545,56 @@ struct EvaluatedTensor {
              typename lhs_tensor_symm_and_indices::symmetry,
              typename lhs_tensor_symm_and_indices::tensorindextype_list>;
 };
+
+/// Assigns values to the components of the LHS tensor of an evaluation with
+/// compile-time multi-indices (see `evaluate_components`)
+template <typename LhsTensorType>
+struct AssignToTensor {
+  LhsTensorType* tensor;
+
+  template <size_t StorageIndex, typename T>
+  SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void assign(const T& value) const {
+    (*tensor)[StorageIndex] = value;
+  }
+};
+
+/// \cond
+template <typename ComponentMap, size_t StorageIndex, typename Assigner,
+          typename RhsExpression>
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_component(
+    const Assigner& assigner, const RhsExpression& rhs_expression) {
+  if constexpr (ComponentMap::is_evaluated(StorageIndex)) {
+    assigner.template assign<StorageIndex>(
+        rhs_expression
+            .template get<ComponentMap::rhs_multi_index(StorageIndex)>());
+  }
+}
+/// \endcond
+
+/*!
+ * \ingroup TensorExpressionsGroup
+ * \brief Evaluate the RHS expression for all evaluated LHS components, with
+ * multi-indices that are known at compile time
+ *
+ * \details This is the evaluation for device-capable data types (see
+ * `tt::is_device_capable`): all index computations happen at compile time
+ * (see `TensorExpression::get<MultiIndex>()`), so the generated code only
+ * contains the arithmetic of the expression. `assigner.template
+ * assign<StorageIndex>(value)` sets the LHS component with storage index
+ * `StorageIndex`, which lets the LHS be a `Tensor` or, for example, a point of
+ * a batch of tensors in device memory. The components are evaluated and
+ * assigned one after the other in storage order.
+ *
+ * This is for internal use only. See `tenex::evaluate` and use it, instead.
+ */
+template <typename ComponentMap, typename Assigner, typename RhsExpression,
+          size_t... StorageIndices>
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_components(
+    const Assigner& assigner, const RhsExpression& rhs_expression,
+    const std::index_sequence<StorageIndices...>& /*storage_indices*/) {
+  (evaluate_component<ComponentMap, StorageIndices>(assigner, rhs_expression),
+   ...);
+}
 
 /*!
  * \ingroup TensorExpressionsGroup
@@ -770,6 +825,12 @@ void evaluate_impl(
  *
  * \snippet Test_MixedOperations.cpp use_evaluate_with_result_as_arg
  *
+ * For device-capable data types (see `tt::is_device_capable`), such as
+ * `double`, the multi-indices of all components are computed at compile time
+ * (see `TensorExpression`) and this can be called in device code, e.g. in a
+ * Kokkos kernel. The LHS components are computed and assigned one after the
+ * other in storage order.
+ *
  * \note `LhsTensorIndices` must be passed by reference because non-type
  * template parameters cannot be class types until C++20.
  *
@@ -782,6 +843,7 @@ template <auto&... LhsTensorIndices, typename LhsDataType, typename LhsSymmetry,
           typename LhsIndexList, typename Derived, typename RhsDataType,
           typename RhsSymmetry, typename RhsIndexList,
           typename... RhsTensorIndices>
+  requires(not tt::is_device_capable_v<LhsDataType>)
 void evaluate(
     const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
         lhs_tensor,
@@ -797,6 +859,33 @@ void evaluate(
       lhs_tensor, rhs_tensorexpression);
 }
 
+/// \cond
+template <auto&... LhsTensorIndices, typename LhsDataType, typename LhsSymmetry,
+          typename LhsIndexList, typename Derived, typename RhsDataType,
+          typename RhsSymmetry, typename RhsIndexList,
+          typename... RhsTensorIndices>
+  requires tt::is_device_capable_v<LhsDataType>
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate(
+    const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
+        lhs_tensor,
+    const TensorExpression<Derived, RhsDataType, RhsSymmetry, RhsIndexList,
+                           tmpl::list<RhsTensorIndices...>>&
+        rhs_tensorexpression) {
+  using lhs_tensor_type = Tensor<LhsDataType, LhsSymmetry, LhsIndexList>;
+  using rhs_expression_type =
+      typename std::decay_t<decltype(~rhs_tensorexpression)>;
+  detail::assert_valid_evaluation<
+      LhsDataType, LhsSymmetry, LhsIndexList, rhs_expression_type,
+      std::decay_t<decltype(LhsTensorIndices)>...>();
+  detail::evaluate_components<
+      detail::LhsComponentMap<lhs_tensor_type, rhs_expression_type,
+                              std::decay_t<decltype(LhsTensorIndices)>...>>(
+      detail::AssignToTensor<lhs_tensor_type>{&*lhs_tensor},
+      ~rhs_tensorexpression,
+      std::make_index_sequence<lhs_tensor_type::size()>{});
+}
+/// \endcond
+
 /// @{
 /*!
  * \ingroup TensorExpressionsGroup
@@ -809,6 +898,9 @@ void evaluate(
  *
  * \note The components of the LHS `Tensor` passed in must already be sized
  * because there is no way to infer component size from the RHS
+ *
+ * \note Unlike the evaluation of a tensor expression of a device-capable data
+ * type, this can't be called in device code.
  *
  * \note `LhsTensorIndices` must be passed by reference because non-type
  * template parameters cannot be class types until C++20.
@@ -886,8 +978,9 @@ void evaluate(
  * @return the resultant LHS Tensor with index order specified by
  * LhsTensorIndices
  */
-template <auto&... LhsTensorIndices, typename RhsTE,
-          Requires<std::is_base_of_v<Expression, RhsTE>> = nullptr>
+template <auto&... LhsTensorIndices, typename RhsTE>
+  requires(std::is_base_of_v<Expression, RhsTE> and
+           not tt::is_device_capable_v<typename RhsTE::type>)
 auto evaluate(const RhsTE& rhs_tensorexpression) {
   typename detail::EvaluatedTensor<
       RhsTE, std::decay_t<decltype(LhsTensorIndices)>...>::type lhs_tensor{};
@@ -895,6 +988,20 @@ auto evaluate(const RhsTE& rhs_tensorexpression) {
                                 rhs_tensorexpression);
   return lhs_tensor;
 }
+
+/// \cond
+template <auto&... LhsTensorIndices, typename RhsTE>
+  requires(std::is_base_of_v<Expression, RhsTE> and
+           tt::is_device_capable_v<typename RhsTE::type>)
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION auto evaluate(
+    const RhsTE& rhs_tensorexpression) {
+  typename detail::EvaluatedTensor<
+      RhsTE, std::decay_t<decltype(LhsTensorIndices)>...>::type lhs_tensor{};
+  evaluate<LhsTensorIndices...>(make_not_null(&lhs_tensor),
+                                rhs_tensorexpression);
+  return lhs_tensor;
+}
+/// \endcond
 
 /*!
  * \ingroup TensorExpressionsGroup
@@ -927,6 +1034,11 @@ auto evaluate(const RhsTE& rhs_tensorexpression) {
  *
  * \snippet Test_MixedOperations.cpp use_update
  *
+ * For device-capable data types (see `tt::is_device_capable`), such as
+ * `double`, this can be called in device code (see `tenex::evaluate`). The
+ * check that the LHS tensor uses the same generic index order where it appears
+ * in the RHS expression is only done on the host.
+ *
  * \note `LhsTensorIndices` must be passed by reference because non-type
  * template parameters cannot be class types until C++20.
  *
@@ -939,6 +1051,7 @@ template <auto&... LhsTensorIndices, typename LhsDataType, typename RhsDataType,
           typename LhsSymmetry, typename LhsIndexList, typename Derived,
           typename RhsSymmetry, typename RhsIndexList,
           typename... RhsTensorIndices>
+  requires(not tt::is_device_capable_v<LhsDataType>)
 void update(
     const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
         lhs_tensor,
@@ -957,4 +1070,27 @@ void update(
       lhs_tensor, rhs_tensorexpression);
 }
 
+/// \cond
+template <auto&... LhsTensorIndices, typename LhsDataType, typename RhsDataType,
+          typename LhsSymmetry, typename LhsIndexList, typename Derived,
+          typename RhsSymmetry, typename RhsIndexList,
+          typename... RhsTensorIndices>
+  requires tt::is_device_capable_v<LhsDataType>
+SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void update(
+    const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
+        lhs_tensor,
+    const TensorExpression<Derived, RhsDataType, RhsSymmetry, RhsIndexList,
+                           tmpl::list<RhsTensorIndices...>>&
+        rhs_tensorexpression) {
+  using lhs_tensorindex_list =
+      tmpl::list<std::decay_t<decltype(LhsTensorIndices)>...>;
+  // Assert that each instance of the LHS tensor in the RHS tensor expression
+  // uses the same generic index order that the LHS uses
+  KOKKOS_IF_ON_HOST(
+      ((~rhs_tensorexpression)
+           .template assert_lhs_tensorindices_same_in_rhs<lhs_tensorindex_list>(
+               lhs_tensor);))
+  evaluate<LhsTensorIndices...>(lhs_tensor, rhs_tensorexpression);
+}
+/// \endcond
 }  // namespace tenex
