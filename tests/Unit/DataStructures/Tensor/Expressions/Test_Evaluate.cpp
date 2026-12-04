@@ -12,9 +12,13 @@
 #include "DataStructures/Tensor/Expressions/TensorIndex.hpp"
 #include "DataStructures/Tensor/IndexType.hpp"
 #include "DataStructures/Tensor/Symmetry.hpp"
+#include "DataStructures/Tensor/Tensor.hpp"
+#include "Framework/TestHelpers.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank0.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank1.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank2.hpp"
+#include "Utilities/Gsl.hpp"
 #include "Utilities/TMPL.hpp"
 
 namespace {
@@ -281,6 +285,24 @@ void test_evaluate_rank_012() {
       indextype_list<spatial_index, spatial_index>, ti::I, ti::J,
       Frame::Inertial, Symmetry<2, 1>>();
 }
+
+// Checks the compile-time multi-index access of the leaves of expressions
+// against the runtime one
+template <typename Generator>
+void test_compile_time_get(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_get;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R = make_compile_time_test_tensor<Scalar<double>>(generator);
+  const auto S_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto T_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+
+  check_compile_time_get(R());
+  check_compile_time_get(S_aa(ti::a, ti::b));
+  check_compile_time_get(T_ab(ti::b, ti::a));
+  check_compile_time_get(tenex::NumberAsExpression(2.5));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Evaluate",
@@ -293,4 +315,6 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Evaluate",
   // Test tenex::evaluate for ranks 0, 1, and 2 tensors
   test_evaluate_rank_012<double>();
   test_evaluate_rank_012<DataVector>();
+  MAKE_GENERATOR(generator);
+  test_compile_time_get(make_not_null(&generator));
 }

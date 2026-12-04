@@ -253,6 +253,11 @@ struct Expression {};
 /// it and update the result component being accumulated. `tenex::evaluate`
 /// should call this function on the root node for the whole tree if there is
 /// determined to be any splits in the tree.
+/// - function template
+/// `template <std::array<size_t, num_tensor_indices> MultiIndex>
+/// KOKKOS_FUNCTION decltype(auto) get() const`: The same as `get` for a
+/// multi-index known at compile time, which `tenex::evaluate` uses for
+/// device-capable data types such as `double`.
 ///
 /// ## Data type support
 /// Which types can be used, which operations with which types can be performed,

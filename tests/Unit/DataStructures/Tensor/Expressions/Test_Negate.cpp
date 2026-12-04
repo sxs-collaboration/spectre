@@ -13,6 +13,7 @@
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Utilities/Gsl.hpp"
 
 namespace {
@@ -78,6 +79,18 @@ void test_negate(const gsl::not_null<Generator*> generator,
     }
   }
 }
+
+// Checks the compile-time multi-index access of the expressions against the
+// runtime one
+template <typename Generator>
+void test_compile_time_get(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_get;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+
+  check_compile_time_get(-R_ab(ti::a, ti::b));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Negate",
@@ -96,4 +109,5 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Negate",
   test_negate(
       make_not_null(&generator),
       ComplexDataVector(5, std::numeric_limits<double>::signaling_NaN()));
+  test_compile_time_get(make_not_null(&generator));
 }
