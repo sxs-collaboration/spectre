@@ -102,6 +102,13 @@ std::unordered_map<ElementId<Dim>, double> get_element_costs(
  * adjusting the target cost per CPU as we finish assigning cost to previous
  * CPUs.
  *
+ * `Element`s with zero cost (e.g. those that another parallel component
+ * evolves) are assigned to the same CPU as the `Element` before them in this
+ * order of the `Block`s and their Morton curves (the first CPU if there is
+ * none). They count neither towards the cost of that CPU nor as the one
+ * `Element` that each CPU is guaranteed, so the other `Element`s are
+ * distributed exactly as if they weren't there.
+ *
  * Morton curves are a simple and easily-computed space-filling curve that
  * (unlike Hilbert curves) permit diagonal traversal. See, for instance,
  * \cite Borrell2018 for a discussion of mesh partitioning using space-filling
@@ -158,7 +165,7 @@ struct BlockZCurveProcDistribution {
   /// The `number_of_procs_with_elements` argument represents how many procs
   /// will have elements. This is not necessarily equal to the total number of
   /// procs because some global procs may be ignored by the fifth argument
-  /// `global_procs_to_ignore`.
+  /// `global_procs_to_ignore`. The `element_costs` must not be negative.
   BlockZCurveProcDistribution(
       const std::unordered_map<ElementId<Dim>, double>& element_costs,
       size_t number_of_procs_with_elements,
