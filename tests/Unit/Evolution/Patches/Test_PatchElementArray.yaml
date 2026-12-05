@@ -1,0 +1,34 @@
+# Distributed under the MIT License.
+# See LICENSE.txt for details.
+
+Description: |
+  The elements in the lower half of the block in x are in 3 patches, the
+  others in the DgElementArray.
+
+---
+
+Parallelization:
+  ElementDistribution: NumGridPoints
+
+ResourceInfo:
+  AvoidGlobalProc0: false
+  Singletons: Auto
+
+DomainCreator:
+  Rectangle:
+    LowerBound: [0.0, 0.0]
+    UpperBound: [1.0, 1.0]
+    Distribution: [Linear, Linear]
+    IsPeriodicIn: [false, false]
+    InitialRefinement: [2, 2]
+    InitialGridPoints: [4, 4]
+    TimeDependence: None
+
+SpatialDiscretization:
+  DiscontinuousGalerkin:
+    Quadrature: GaussLobatto
+
+Patches:
+  ColumnsInPatches: 2
+  MaxElementsPerPatch: 3
+  DedicatedProcs: false
