@@ -71,6 +71,11 @@ metric, derivative of shift, etc. are implemented as functions in
   `void foo(const int x, double* const ptr) { ... }` (definition).
 - **Templates**: prefer definitions in `.cpp` with explicit instantiations
   (`GENERATE_EXPLICIT_INSTANTIATIONS`)
+- **Type traits**: the `_v` variable template must be defined exactly as the
+  `::value` of the corresponding trait, to be consistent with the STL, e.g.
+  `template <typename T> constexpr bool blah_v = Blah<T>::value;`. Don't define
+  it independently (e.g. by repeating the trait's logic), since the two could
+  then disagree.
 - **Internal namespaces**: `LibraryOrFile_detail` (e.g. `Tensor_detail`)
 - **Macros**: avoid if possible; use `constexpr` or templates. Macro vars: add
   suffix to avoid collisions.
