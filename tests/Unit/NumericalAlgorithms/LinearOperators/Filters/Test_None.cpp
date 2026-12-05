@@ -3,6 +3,7 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -36,6 +37,8 @@
 #include "NumericalAlgorithms/Spectral/Quadrature.hpp"
 #include "Utilities/GetOutput.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Literals.hpp"
+#include "Utilities/MakeArray.hpp"
 #include "Utilities/Serialization/RegisterDerivedClassesWithCharm.hpp"
 #include "Utilities/TMPL.hpp"
 
@@ -177,6 +180,14 @@ void test_construction_and_accessors() {
   CHECK(default_filter.supports_mesh(
       Mesh<Dim>{3, Spectral::Basis::FiniteDifference,
                 Spectral::Quadrature::CellCentered}));
+
+  // No modes are filtered on any mesh.
+  CHECK(default_filter.number_of_filtered_modes(Mesh<Dim>{
+            3, Spectral::Basis::Legendre,
+            Spectral::Quadrature::GaussLobatto}) == make_array<Dim>(0_st));
+  CHECK(default_filter.number_of_filtered_modes(Mesh<Dim>{
+            3, Spectral::Basis::FiniteDifference,
+            Spectral::Quadrature::CellCentered}) == make_array<Dim>(0_st));
 
   // With a block list: resolved ids after set_blocks_to_filter.
   const std::vector<std::string> block_strings{"Block0", "Group1"};

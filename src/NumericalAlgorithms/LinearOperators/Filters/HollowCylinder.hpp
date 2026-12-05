@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -240,6 +241,10 @@ class HollowCylinder : public Filter<3, TagList> {
   bool need_jacobians() const override { return false; }
 
   bool supports_mesh(const Mesh<3>& mesh) const override;
+
+  /// \brief Not implemented yet.
+  [[noreturn]] std::array<size_t, 3> number_of_filtered_modes(
+      const Mesh<3>& mesh) const override;
 
   std::string name() const override { return "HollowCylinder"; }
 

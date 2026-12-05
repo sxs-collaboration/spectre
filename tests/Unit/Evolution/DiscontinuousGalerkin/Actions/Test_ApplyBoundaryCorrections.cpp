@@ -3,6 +3,7 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -1817,6 +1818,10 @@ class MockBoundaryFilter
   }
   bool need_jacobians() const override { return need_jacs_; }
   bool supports_mesh(const Mesh<1>& /*mesh*/) const override { return true; }
+  std::array<size_t, 1> number_of_filtered_modes(
+      const Mesh<1>& /*mesh*/) const override {
+    return {{0}};
+  }
   std::string name() const override { return "MockBoundaryFilter"; }
   bool is_equal(const Base& other) const override {
     const auto* rhs = dynamic_cast<const MockBoundaryFilter*>(&other);

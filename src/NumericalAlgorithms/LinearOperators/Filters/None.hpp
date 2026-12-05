@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -84,6 +85,9 @@ class None : public Filter<Dim, TagList> {
   bool need_jacobians() const override { return false; }
 
   bool supports_mesh(const Mesh<Dim>& /*mesh*/) const override { return true; }
+
+  std::array<size_t, Dim> number_of_filtered_modes(
+      const Mesh<Dim>& mesh) const override;
 
   std::string name() const override { return "None"; }
 

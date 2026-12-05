@@ -575,6 +575,11 @@ void test_errors() {
                                            std::nullopt, std::nullopt),
                     Catch::Matchers::ContainsSubstring("you cannot zero"));
 #endif  // SPECTRE_DEBUG
+  CHECK_THROWS_WITH(
+      CylinderFilter(1, 4, 4, 4, true, std::nullopt, false, false, std::nullopt,
+                     std::nullopt)
+          .number_of_filtered_modes(shell_mesh()),
+      Catch::Matchers::ContainsSubstring("is not implemented yet"));
 }
 }  // namespace
 

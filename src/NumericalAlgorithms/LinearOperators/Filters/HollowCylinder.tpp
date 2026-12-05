@@ -164,6 +164,15 @@ bool HollowCylinder<TagList>::supports_mesh(const Mesh<3>& mesh) const {
 }
 
 template <typename TagList>
+[[noreturn]] std::array<size_t, 3>
+HollowCylinder<TagList>::number_of_filtered_modes(
+    const Mesh<3>& /*mesh*/) const {
+  ERROR(
+      "The number of modes that the HollowCylinder filter removes is not "
+      "implemented yet.");
+}
+
+template <typename TagList>
 const Matrix& HollowCylinder<TagList>::exponential_filter_matrix(
     const std::optional<size_t> half_power, const Mesh<1>& mesh_1d,
     SingleExtentCache& cache) const {
