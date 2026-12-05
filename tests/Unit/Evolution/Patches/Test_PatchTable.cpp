@@ -8,9 +8,11 @@
 #include <cstddef>
 #include <iterator>
 #include <optional>
+#include <unordered_set>
 #include <vector>
 
 #include "DataStructures/Index.hpp"
+#include "DataStructures/TaggedTuple.hpp"
 #include "Domain/Block.hpp"
 #include "Domain/Domain.hpp"
 #include "Domain/DomainHelpers.hpp"
@@ -24,8 +26,10 @@
 #include "NumericalAlgorithms/Spectral/Basis.hpp"
 #include "NumericalAlgorithms/Spectral/Mesh.hpp"
 #include "NumericalAlgorithms/Spectral/Quadrature.hpp"
+#include "Parallel/GlobalCache.hpp"
 #include "Utilities/GetOutput.hpp"
 #include "Utilities/Literals.hpp"
+#include "Utilities/TMPL.hpp"
 
 namespace {
 using evolution::patches::Method;
@@ -106,6 +110,8 @@ void test_kinds() {
   CHECK(table.element_ids(2) == std::vector<ElementId<2>>{ElementId<2>{
                                     1, {{SegmentId{1, 0}, SegmentId{1, 1}}}}});
   CHECK(table.number_of_elements() == 7);
+  CHECK(table.number_of_elements_outside_patches() == 1);
+  CHECK_FALSE(table.dedicated_procs());
   CHECK_FALSE(
       table.location(ElementId<2>{1, {{SegmentId{1, 1}, SegmentId{1, 1}}}})
           .has_value());
@@ -122,7 +128,8 @@ void test_kinds() {
       }};
   CHECK(no_patches.number_of_patches() == 0);
   CHECK(no_patches.number_of_elements() == 0);
-  CHECK(no_patches == evolution::patches::PatchTable<2>{});
+  CHECK(no_patches.number_of_elements_outside_patches() == 8);
+  CHECK(no_patches != evolution::patches::PatchTable<2>{});
 
 #ifdef SPECTRE_DEBUG
   CHECK_THROWS_WITH(table.element_ids(3),
@@ -281,10 +288,63 @@ void test_3d() {
   }
   test_serialization(table);
 }
+
+struct Metavariables {
+  using component_list = tmpl::list<>;
+};
+
+// The patches are spread round-robin over the nodes and then over the
+// processors of each node
+void test_procs() {
+  using evolution::patches::patch_procs;
+  CHECK(patch_procs(0, {}).empty());
+  CHECK(patch_procs(0, {{}, {}}).empty());
+  // One node: round-robin over its processors
+  CHECK(patch_procs(5, {{0, 1, 2}}) == std::vector<size_t>{0, 1, 2, 0, 1});
+  // Two nodes (e.g. one per GPU): first over the nodes
+  CHECK(patch_procs(4, {{0, 1, 2}, {3, 4, 5}}) ==
+        std::vector<size_t>{0, 3, 1, 4});
+  // Nodes without usable processors are skipped
+  CHECK(patch_procs(4, {{}, {3, 5}, {7}}) == std::vector<size_t>{3, 7, 5, 7});
+  CHECK_THROWS_WITH(
+      patch_procs(1, {{}, {}}),
+      Catch::Matchers::ContainsSubstring(
+          "All processors of the 2 nodes are ignored, so none can hold the 1 "
+          "patches."));
+
+  // The processors of the nodes of a cache, without the ignored ones
+  const auto domain = two_blocks();
+  const std::vector<std::array<size_t, 2>> refinement(2, {{1, 1}});
+  const auto block_0_in_patches =
+      [](const Element<2>& element) -> std::optional<Kind<2>> {
+    if (element.id().block_id() == 1) {
+      return std::nullopt;
+    }
+    return Kind<2>{Method::FiniteDifference, mesh<2>(4)};
+  };
+  const evolution::patches::PatchTable<2> table{domain.blocks(), refinement,
+                                                block_0_in_patches, 1,
+                                                /*dedicated_procs=*/true};
+  REQUIRE(table.number_of_patches() == 4);
+  CHECK(table.number_of_elements_outside_patches() == 4);
+  CHECK(table.dedicated_procs());
+  CHECK(table != evolution::patches::PatchTable<2>{domain.blocks(), refinement,
+                                                   block_0_in_patches, 1});
+  test_serialization(table);
+  // Two nodes with two processors each
+  // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDelete)
+  const Parallel::GlobalCache<Metavariables> cache{
+      tuples::TaggedTuple<>{}, tuples::TaggedTuple<>{},
+      std::vector<size_t>{2, 2}, 0, 0};
+  CHECK(table.procs(cache, {}) == std::vector<size_t>{0, 2, 1, 3});
+  CHECK(table.procs(cache, {1}) == std::vector<size_t>{0, 2, 0, 3});
+  CHECK(table.procs(cache, {0, 1}) == std::vector<size_t>{2, 3, 2, 3});
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.Evolution.Patches.PatchTable", "[Evolution][Unit]") {
   test_kinds();
   test_split();
   test_3d();
+  test_procs();
 }

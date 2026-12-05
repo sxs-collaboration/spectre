@@ -22,6 +22,7 @@ target_link_libraries(
   ${LIBRARY}
   PUBLIC
   DomainStructure
+  Parallel
   Spectral
   Utilities
 

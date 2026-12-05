@@ -57,7 +57,9 @@ PatchTable<Dim>::PatchTable(
     const std::vector<Block<Dim>>& blocks,
     const std::vector<std::array<size_t, Dim>>& initial_refinement_levels,
     const PatchKind& patch_kind,
-    const std::optional<size_t>& max_elements_per_patch) {
+    const std::optional<size_t>& max_elements_per_patch,
+    const bool dedicated_procs)
+    : dedicated_procs_(dedicated_procs) {
   if (max_elements_per_patch.has_value() and *max_elements_per_patch == 0) {
     ERROR("The maximum number of elements per patch must be positive.");
   }
@@ -72,6 +74,7 @@ PatchTable<Dim>::PatchTable(
           patch_kind(domain::create_initial_element(element_id, blocks,
                                                     initial_refinement_levels));
       if (not element_kind.has_value()) {
+        ++number_of_elements_outside_patches_;
         continue;
       }
       ASSERT(element_kind->method != Method::Uninitialized and
@@ -166,6 +169,31 @@ void PatchTable<Dim>::pup(PUP::er& p) {
   p | element_ids_;
   p | kinds_;
   p | locations_;
+  p | number_of_elements_outside_patches_;
+  p | dedicated_procs_;
+}
+
+std::vector<size_t> patch_procs(
+    const size_t number_of_patches,
+    const std::vector<std::vector<size_t>>& procs_on_nodes) {
+  std::vector<const std::vector<size_t>*> nodes{};
+  for (const auto& procs : procs_on_nodes) {
+    if (not procs.empty()) {
+      nodes.push_back(&procs);
+    }
+  }
+  if (nodes.empty() and number_of_patches > 0) {
+    ERROR("All processors of the "
+          << procs_on_nodes.size()
+          << " nodes are ignored, so none can hold the " << number_of_patches
+          << " patches.");
+  }
+  std::vector<size_t> result(number_of_patches);
+  for (size_t patch = 0; patch < number_of_patches; ++patch) {
+    const auto& procs = *nodes[patch % nodes.size()];
+    result[patch] = procs[(patch / nodes.size()) % procs.size()];
+  }
+  return result;
 }
 
 #define DIM(data) BOOST_PP_TUPLE_ELEM(0, data)
