@@ -191,10 +191,9 @@ struct EvaluateRefinementCriteria {
     if (not my_neighbors_amr_info.empty()) {
       for (const auto& [neighbor_id, neighbor_amr_info] :
            my_neighbors_amr_info) {
-        amr::update_amr_decision(
-            make_not_null(&overall_decision), my_element, neighbor_id,
-            neighbor_amr_info.flags,
-            policies.enforce_two_to_one_balance_in_normal_direction());
+        amr::update_amr_decision<typename Metavariables::amr>(
+            make_not_null(&overall_decision), box, neighbor_id,
+            neighbor_amr_info.flags);
       }
     }
 
