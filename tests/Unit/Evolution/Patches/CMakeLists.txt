@@ -20,3 +20,60 @@ target_link_libraries(
   Spectral
   Utilities
   )
+
+set(EXECUTABLE "Test_PatchArray")
+add_standalone_test(
+  "Unit.Evolution.Patches.PatchArray"
+  EXECUTABLE ${EXECUTABLE}
+  INPUT_FILE "Test_PatchArray.yaml")
+add_standalone_test(
+  "Unit.Evolution.Patches.PatchArrayAllInPatches"
+  EXECUTABLE ${EXECUTABLE}
+  INPUT_FILE "Test_PatchArrayAllInPatches.yaml")
+add_standalone_test(
+  "Unit.Evolution.Patches.PatchArrayNoPatches"
+  EXECUTABLE ${EXECUTABLE}
+  INPUT_FILE "Test_PatchArrayNoPatches.yaml")
+add_standalone_test(
+  "Unit.Evolution.Patches.PatchArrayDedicatedProcs"
+  EXECUTABLE ${EXECUTABLE}
+  INPUT_FILE "Test_PatchArrayDedicatedProcs.yaml"
+  REGEX_TO_MATCH "The patches have dedicated processors, so the elements of \
+the DgElementArray need more processors")
+# Where the patches and elements run can only be checked on several
+# processors. Multicore Charm++ builds take the number of processors directly.
+if (NOT CHARM_USE_MPI)
+  foreach(INPUT_FILE PatchArray PatchArrayDedicatedProcs)
+    set(TEST_NAME "Unit.Evolution.Patches.${INPUT_FILE}FourProcs")
+    add_test(
+      NAME ${TEST_NAME}
+      COMMAND
+      ${SHELL_EXECUTABLE}
+      -c
+      "${SPECTRE_TEST_RUNNER} ${CMAKE_BINARY_DIR}/bin/${EXECUTABLE} \
+--input-file ${CMAKE_CURRENT_SOURCE_DIR}/Test_${INPUT_FILE}.yaml +p4 2>&1"
+      )
+    set_standalone_test_properties(${TEST_NAME})
+    set_tests_properties(
+      ${TEST_NAME}
+      PROPERTIES
+      FAIL_REGULAR_EXPRESSION "ERROR")
+  endforeach()
+endif()
+target_link_libraries(
+  ${EXECUTABLE}
+  PRIVATE
+  Charmxx::main
+  DataStructures
+  Domain
+  DomainCreators
+  DomainStructure
+  ErrorHandling
+  Evolution
+  Informer
+  Options
+  Parallel
+  Patches
+  Spectral
+  Utilities
+  )

@@ -49,6 +49,7 @@ target_link_libraries(
   Observer
   Parallel
   ParallelArrayCollection
+  Patches
   SystemUtilities
   )
 

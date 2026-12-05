@@ -9,7 +9,9 @@ spectre_target_headers(
   ${LIBRARY}
   INCLUDE_DIRECTORY ${CMAKE_SOURCE_DIR}/src
   HEADERS
+  PatchArray.hpp
   PatchTable.hpp
+  UsesPatches.hpp
   )
 
 spectre_target_sources(
@@ -21,12 +23,13 @@ spectre_target_sources(
 target_link_libraries(
   ${LIBRARY}
   PUBLIC
+  DataStructures
   DomainStructure
+  ErrorHandling
   Parallel
   Spectral
   Utilities
 
   PRIVATE
   Domain
-  ErrorHandling
   )
