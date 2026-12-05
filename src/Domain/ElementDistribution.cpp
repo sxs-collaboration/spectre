@@ -195,15 +195,22 @@ BlockZCurveProcDistribution<Dim>::BlockZCurveProcDistribution(
   }
 
   double total_cost = 0.0;
-  for (const auto& element_id_and_cost : element_costs) {
-    total_cost += element_id_and_cost.second;
+  // Elements without cost don't count as elements to distribute (see below)
+  size_t total_elements_left_to_distribute = 0;
+  for (const auto& [element_id, element_cost] : element_costs) {
+    ASSERT(element_cost >= 0.0, "The cost of element " << element_id
+                                                       << " is negative ("
+                                                       << element_cost << ").");
+    total_cost += element_cost;
+    if (element_cost > 0.0) {
+      ++total_elements_left_to_distribute;
+    }
   }
 
   size_t current_block_num = 0;
   size_t element_num_of_block = 0;
   double cost_remaining = total_cost;
   size_t number_of_ignored_procs_so_far = 0;
-  size_t total_elements_left_to_distribute = num_elements;
   // distribute Elements to all but the final proc
   for (size_t i = 0; i < number_of_procs_with_elements - 1; ++i) {
     size_t global_proc_number = i + number_of_ignored_procs_so_far;
@@ -240,13 +247,20 @@ BlockZCurveProcDistribution<Dim>::BlockZCurveProcDistribution(
                                         [element_num_of_block];
         const double element_cost = element_costs.at(element_id);
 
-        if (total_elements_distributed_to_proc == 0) {
+        if (element_cost == 0.0) {
+          // An element without cost (e.g. one that another parallel component
+          // evolves) joins the current proc without counting as one of its
+          // elements, so the other elements are distributed as if it weren't
+          // there.
+          num_elements_distributed_to_proc++;
+          element_num_of_block++;
+        } else if (total_elements_distributed_to_proc == 0) {
           // if we haven't yet assigned any elements to this proc, assign the
           // current element to the current proc to ensure it gets at least one
           // element
           cost_remaining -= element_cost;
           cost_spent_on_proc = element_cost;
-          num_elements_distributed_to_proc = 1;
+          num_elements_distributed_to_proc++;
           total_elements_distributed_to_proc = 1;
           element_num_of_block++;
           total_elements_left_to_distribute--;

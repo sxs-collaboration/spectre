@@ -22,6 +22,7 @@
 #include "Domain/Tags/ElementDistribution.hpp"
 #include "Evolution/DiscontinuousGalerkin/Initialization/QuadratureTag.hpp"
 #include "Evolution/DiscontinuousGalerkin/SubcellElementDistribution.hpp"
+#include "Evolution/Patches/UsesPatches.hpp"
 #include "NumericalAlgorithms/Spectral/Basis.hpp"
 #include "NumericalAlgorithms/Spectral/Quadrature.hpp"
 #include "Parallel/Algorithms/AlgorithmArray.hpp"
@@ -32,6 +33,7 @@
 #include "Parallel/ParallelComponentHelpers.hpp"
 #include "Parallel/Phase.hpp"
 #include "Parallel/Printf/Printf.hpp"
+#include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/Literals.hpp"
 #include "Utilities/Numeric.hpp"
 #include "Utilities/System/ParallelInfo.hpp"
@@ -47,6 +49,13 @@
  * An unordered set of `size_t`s can be passed to the `allocate_array`
  * function which represents physical processors to avoid placing
  * elements on.
+ *
+ * In executables with patches (see `evolution::patches::uses_patches()`) the
+ * elements in patches belong to the `evolution::patches::PatchArray` instead.
+ * They aren't created here and don't count towards the distribution of the
+ * other elements. If the patches have dedicated processors
+ * (`evolution::patches::PatchTable::dedicated_procs()`), the elements here
+ * avoid the processors of the patches.
  */
 template <class Metavariables, class PhaseDepActionList>
 struct DgElementArray {
@@ -57,6 +66,9 @@ struct DgElementArray {
   using metavariables = Metavariables;
   using phase_dependent_action_list = PhaseDepActionList;
   using array_index = ElementId<volume_dim>;
+  /// Whether some elements are in patches instead of this array
+  static constexpr bool uses_patches =
+      evolution::patches::uses_patches<Metavariables>();
 
   using const_global_cache_tags =
       evolution::dg::element_distribution_cache_tags<Metavariables, volume_dim>;
@@ -73,6 +85,17 @@ struct DgElementArray {
       const tuples::tagged_tuple_from_typelist<array_allocation_tags>&
           array_allocation_items = {},
       const std::unordered_set<size_t>& procs_to_ignore = {});
+
+  /// Whether the array has no elements, because all elements are in patches
+  static bool is_empty(Parallel::GlobalCache<Metavariables>& cache) {
+    if constexpr (uses_patches) {
+      return Parallel::get<typename Metavariables::patch_table_tag>(cache)
+                 .number_of_elements_outside_patches() == 0;
+    } else {
+      (void)cache;
+      return false;
+    }
+  }
 
   static void execute_next_phase(
       const Parallel::Phase next_phase,
@@ -111,7 +134,36 @@ void DgElementArray<Metavariables, PhaseDepActionList>::allocate_array(
 
   const size_t number_of_procs = Parallel::number_of_procs<size_t>(local_cache);
   const size_t number_of_nodes = Parallel::number_of_nodes<size_t>(local_cache);
-  const size_t num_of_procs_to_use = number_of_procs - procs_to_ignore.size();
+  // The elements may avoid the processors of the patches
+  std::unordered_set<size_t> dg_procs_to_ignore = procs_to_ignore;
+  // The elements in patches belong to the patch component
+  std::function<bool(const ElementId<volume_dim>&)> in_patch{};
+  if constexpr (uses_patches) {
+    const auto& patch_table =
+        Parallel::get<typename Metavariables::patch_table_tag>(local_cache);
+    if (patch_table.dedicated_procs() and
+        patch_table.number_of_elements_outside_patches() > 0) {
+      for (const size_t proc :
+           patch_table.procs(local_cache, procs_to_ignore)) {
+        dg_procs_to_ignore.insert(proc);
+      }
+      if (dg_procs_to_ignore.size() >= number_of_procs) {
+        ERROR(
+            "The patches have dedicated processors, so the elements of the "
+            "DgElementArray need more processors than the "
+            << dg_procs_to_ignore.size()
+            << " that the patches and other components use, out of "
+            << number_of_procs
+            << ". Use more processors or fewer patches, or don't dedicate "
+               "processors to the patches.");
+      }
+    }
+    in_patch = [&patch_table](const ElementId<volume_dim>& element_id) {
+      return patch_table.location(element_id).has_value();
+    };
+  }
+  const size_t num_of_procs_to_use =
+      number_of_procs - dg_procs_to_ignore.size();
 
   const auto& blocks = domain.blocks();
 
@@ -119,17 +171,37 @@ void DgElementArray<Metavariables, PhaseDepActionList>::allocate_array(
       evolution::dg::weighting_extents_override_from_cache(
           local_cache, initial_refinement_levels, initial_extents);
 
+  size_t number_of_elements_created = 0;
   Parallel::create_elements_using_distribution(
-      [&dg_element_array, &global_cache, &initialization_items](
-          const ElementId<volume_dim>& element_id, const size_t target_proc,
-          const size_t /*target_node*/) {
+      [&dg_element_array, &global_cache, &initialization_items,
+       &number_of_elements_created](const ElementId<volume_dim>& element_id,
+                                    const size_t target_proc,
+                                    const size_t /*target_node*/) {
         dg_element_array(element_id)
             .insert(global_cache, initialization_items, target_proc);
+        ++number_of_elements_created;
       },
       element_weight, blocks, initial_extents, initial_refinement_levels,
       i1_basis, i1_quadrature,
 
-      procs_to_ignore, number_of_procs, number_of_nodes, num_of_procs_to_use,
-      local_cache, true, weighting_extents_override);
+      dg_procs_to_ignore, number_of_procs, number_of_nodes, num_of_procs_to_use,
+      local_cache, true, weighting_extents_override, in_patch);
   dg_element_array.doneInserting();
+  // The patch table must describe the elements created here, or `Main` waits
+  // for the termination of elements that don't exist (or doesn't wait for
+  // some that do, see `is_empty`)
+  if constexpr (uses_patches) {
+    const size_t number_of_elements_outside_patches =
+        Parallel::get<typename Metavariables::patch_table_tag>(local_cache)
+            .number_of_elements_outside_patches();
+    if (number_of_elements_created != number_of_elements_outside_patches) {
+      ERROR("The DgElementArray created "
+            << number_of_elements_created
+            << " elements, but the patch table has "
+            << number_of_elements_outside_patches
+            << " elements outside patches. The patch table must be computed "
+               "from the same domain and initial refinement levels as the "
+               "elements.");
+    }
+  }
 }

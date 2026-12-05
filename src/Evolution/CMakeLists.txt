@@ -49,6 +49,7 @@ target_link_libraries(
   Observer
   Parallel
   ParallelArrayCollection
+  Patches
   SystemUtilities
   )
 
@@ -70,6 +71,7 @@ add_subdirectory(Executables)
 add_subdirectory(Imex)
 add_subdirectory(Initialization)
 add_subdirectory(Particles)
+add_subdirectory(Patches)
 add_subdirectory(Ringdown)
 add_subdirectory(Systems)
 add_subdirectory(Tags)
