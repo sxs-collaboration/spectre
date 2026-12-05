@@ -294,8 +294,8 @@ void test_unsupported_autodiff() {
                                      EquatorialCompression>>(
           EquatorialCompression{1.5, 2})};
 
-  // Check that supports_hessian() correctly returns false
-  CHECK_FALSE(map.supports_hessian());
+  // Check that supports_autodiff() correctly returns false
+  CHECK_FALSE(map.supports_autodiff());
 
   const auto xi =
       make_with_random_values<tnsr::I<double, 3, Frame::ElementLogical>>(

@@ -152,7 +152,7 @@ struct Composition<Frames, Dim, std::index_sequence<Is...>>
     return function_of_time_names_;
   }
 
-  bool supports_hessian() const override;
+  bool supports_autodiff() const override;
 
   tnsr::I<double, Dim, TargetFrame> operator()(
       tnsr::I<double, Dim, SourceFrame> source_point,

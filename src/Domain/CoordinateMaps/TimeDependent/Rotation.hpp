@@ -214,7 +214,8 @@ class Rotation {
 
   static bool is_identity() { return false; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
   const std::unordered_set<std::string>& function_of_time_names() const {
     return f_of_t_names_;
