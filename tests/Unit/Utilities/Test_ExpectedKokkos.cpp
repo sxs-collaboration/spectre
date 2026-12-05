@@ -33,6 +33,7 @@ void test_on_device() {
 }
 }  // namespace
 
-SPECTRE_TEST_CASE("Unit.Utilities.Expected.Kokkos", "[Unit][Utilities]") {
+SPECTRE_TEST_CASE("Unit.Utilities.Expected.Kokkos",
+                  "[Unit][Utilities][Kokkos]") {
   test_on_device();
 }

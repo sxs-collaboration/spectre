@@ -14,7 +14,7 @@
 #ifdef SPECTRE_KOKKOS
 
 SPECTRE_TEST_CASE("Unit.DataStructures.VariablesKokkos",
-                  "[DataStructures][Unit]") {
+                  "[DataStructures][Unit][Kokkos]") {
   const size_t num_points = 5;
   using VectorTag = TestHelpers::Tags::Vector<DataVector>;
   using ScalarTag = TestHelpers::Tags::Scalar<DataVector>;

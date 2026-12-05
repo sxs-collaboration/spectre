@@ -34,7 +34,8 @@ extern "C" [[noreturn]] void exit_on_error_abort(const int /*signal*/) {
 // Many threads fail, but only one prints its message.
 // [[OutputRegex, Can't invert 0\.0000000000000000e\+00 at index [0-9]+ of
 // \(3,4\)]]
-SPECTRE_TEST_CASE("Unit.Utilities.Kokkos.ErrorOnDevice", "[Utilities][Unit]") {
+SPECTRE_TEST_CASE("Unit.Utilities.Kokkos.ErrorOnDevice",
+                  "[Utilities][Unit][Kokkos]") {
   OUTPUT_TEST();
   // `std::_Exit` doesn't flush output, so don't buffer it
   REQUIRE(std::setvbuf(stdout, nullptr, _IONBF, 0) == 0);
