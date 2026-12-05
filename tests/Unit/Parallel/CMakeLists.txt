@@ -135,6 +135,7 @@ add_algorithm_test("DetectHangArray"
   REGEX_TO_MATCH
   "The following components did not terminate cleanly:")
 add_algorithm_test("DynamicInsertion")
+add_algorithm_test("EmptyArrayTermination")
 add_algorithm_test("PhaseChangeMain")
 add_algorithm_test(
   "SectionReductions"
