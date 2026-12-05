@@ -42,6 +42,12 @@ namespace Parallel {
  * entry; elements not found in the map use their block's `initial_extents`.
  * The actual `initial_extents` are always used for everything else, e.g. the
  * diagnostics below.
+ *
+ * The elements for which `skip_element` (if given) is true aren't created,
+ * e.g. because another parallel component evolves them. They have no cost in
+ * the distribution, so the other elements are distributed as if they weren't
+ * there (see `domain::BlockZCurveProcDistribution`), the round-robin
+ * distribution passes over them, and the diagnostics don't count them.
  */
 template <typename F, size_t Dim, typename Metavariables>
 void create_elements_using_distribution(
@@ -58,7 +64,11 @@ void create_elements_using_distribution(
     const bool print_diagnostics,
     const std::optional<
         std::unordered_map<ElementId<Dim>, std::array<size_t, Dim>>>&
-        weighting_extents_override = std::nullopt) {
+        weighting_extents_override = std::nullopt,
+    const std::function<bool(const ElementId<Dim>&)>& skip_element = {}) {
+  const auto skip = [&skip_element](const ElementId<Dim>& element_id) {
+    return static_cast<bool>(skip_element) and skip_element(element_id);
+  };
   // Only need the element distribution if the element weight has a value
   // because then we have to use the space filling curve and not just use round
   // robin.
@@ -66,13 +76,18 @@ void create_elements_using_distribution(
   if (element_weight.has_value()) {
     const std::unordered_map<ElementId<Dim>, std::array<size_t, Dim>>
         no_override{};
-    const std::unordered_map<ElementId<Dim>, double> element_costs =
+    std::unordered_map<ElementId<Dim>, double> element_costs =
         domain::get_element_costs(blocks, initial_refinement_levels,
                                   initial_extents, element_weight.value(),
                                   i1_basis, i1_quadrature,
                                   weighting_extents_override.has_value()
                                       ? weighting_extents_override.value()
                                       : no_override);
+    for (auto& [element_id, cost] : element_costs) {
+      if (skip(element_id)) {
+        cost = 0.0;
+      }
+    }
     element_distribution = domain::BlockZCurveProcDistribution<Dim>{
         element_costs, num_of_procs_to_use, blocks, initial_refinement_levels,
         procs_to_ignore};
@@ -96,6 +111,9 @@ void create_elements_using_distribution(
     // Value means ZCurve. nullopt means round robin
     if (element_weight.has_value()) {
       for (const auto& element_id : element_ids) {
+        if (skip(element_id)) {
+          continue;
+        }
         const size_t target_proc =
             element_distribution.get_proc_for_element(element_id);
         const size_t target_node =
@@ -109,6 +127,9 @@ void create_elements_using_distribution(
       }
     } else {
       for (size_t i = 0; i < element_ids.size(); ++i) {
+        if (skip(element_ids[i])) {
+          continue;
+        }
         while (procs_to_ignore.find(which_proc) != procs_to_ignore.end()) {
           which_proc = which_proc + 1 == number_of_procs ? 0 : which_proc + 1;
         }
