@@ -320,7 +320,11 @@ void FilledCylinder<TagList>::apply_on_boundary(
   if (filter[0].get().columns() == 0 and filter[1].get().columns() == 0) {
     return;
   }
-  *vars = apply_matrices(filter, *vars, mesh.extents());
+  if (vars->is_owning()) {
+    *vars = apply_matrices(filter, *vars, mesh.extents());
+  } else {
+    vars->assign_subset(apply_matrices(filter, *vars, mesh.extents()));
+  }
 }
 
 template <typename TagList>

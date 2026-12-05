@@ -35,6 +35,7 @@
 #include "Evolution/Tags/Filter.hpp"
 #include "Framework/TestCreation.hpp"
 #include "Framework/TestHelpers.hpp"
+#include "Helpers/NumericalAlgorithms/LinearOperators/Filters/TestHelpers.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/Filter.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/None.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/None.tpp"
@@ -426,6 +427,13 @@ void test_apply_in_volume() {
     const auto vars = run_filter(filter);
     const auto expected = expected_after(2, 16, 8);
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial_vars, expected,
+        [&](const auto view) {
+          filter.apply_in_volume(view, mesh, inv_jac_grid_to_inertial,
+                                 jac_grid_to_inertial);
+        },
+        custom_approx);
   }
 
   // Case 3: radial filter only, no angular cutoff.
@@ -436,6 +444,13 @@ void test_apply_in_volume() {
     const auto vars = run_filter(filter);
     const auto expected = expected_after(0, std::nullopt, 4);
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial_vars, expected,
+        [&](const auto view) {
+          filter.apply_in_volume(view, mesh, inv_jac_grid_to_inertial,
+                                 jac_grid_to_inertial);
+        },
+        custom_approx);
   }
 
   // Case 4: SphericalShell::apply_in_volume errors when jacobians are absent.
@@ -517,8 +532,15 @@ void test_apply_on_boundary() {
     const auto filter =
         make_filter(2, std::nullopt, std::nullopt, true, std::nullopt, false,
                     false, std::nullopt, std::nullopt);
-    CHECK_VARIABLES_CUSTOM_APPROX(
-        run_filter(filter), expected_after(2, std::nullopt), custom_approx);
+    const auto expected = expected_after(2, std::nullopt);
+    CHECK_VARIABLES_CUSTOM_APPROX(run_filter(filter), expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial_vars, expected,
+        [&](const auto view) {
+          filter.apply_on_boundary(view, face_mesh, inv_jac_grid_to_inertial,
+                                   jac_grid_to_inertial);
+        },
+        custom_approx);
   }
 
   // Case 2: smooth angular roll-off on boundary (RadialHalfPower is ignored on
@@ -527,8 +549,15 @@ void test_apply_on_boundary() {
     INFO("Smooth angular filter");
     const auto filter = make_filter(2, 16, 8, true, std::nullopt, false, false,
                                     std::nullopt, std::nullopt);
-    CHECK_VARIABLES_CUSTOM_APPROX(run_filter(filter), expected_after(2, 16),
-                                  custom_approx);
+    const auto expected = expected_after(2, 16);
+    CHECK_VARIABLES_CUSTOM_APPROX(run_filter(filter), expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial_vars, expected,
+        [&](const auto view) {
+          filter.apply_on_boundary(view, face_mesh, inv_jac_grid_to_inertial,
+                                   jac_grid_to_inertial);
+        },
+        custom_approx);
   }
 
 #ifdef SPECTRE_DEBUG
