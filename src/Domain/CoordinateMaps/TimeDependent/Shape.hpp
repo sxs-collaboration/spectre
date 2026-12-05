@@ -278,7 +278,8 @@ class Shape {
   // NOLINTNEXTLINE(google-runtime-references)
   void pup(PUP::er& p);
   static bool is_identity() { return false; }
-  static constexpr bool supports_hessian{false};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{false};
   static constexpr size_t dim = 3;
 
   const std::unordered_set<std::string>& function_of_time_names() const {

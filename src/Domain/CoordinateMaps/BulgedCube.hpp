@@ -520,7 +520,8 @@ class BulgedCube {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
  private:
   /// Derivative of the physical coordinates with respect to the first of the

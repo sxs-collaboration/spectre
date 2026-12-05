@@ -81,7 +81,8 @@ class Rotation<2> {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
  private:
   friend bool operator==(const Rotation<2>& lhs, const Rotation<2>& rhs);
@@ -156,7 +157,8 @@ class Rotation<3> {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
  private:
   friend bool operator==(const Rotation<3>& lhs, const Rotation<3>& rhs);
