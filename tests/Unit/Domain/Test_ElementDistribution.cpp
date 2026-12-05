@@ -3,30 +3,36 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <random>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "DataStructures/Index.hpp"
 #include "Domain/Block.hpp"
 #include "Domain/Creators/AlignedLattice.hpp"
 #include "Domain/Creators/DomainCreator.hpp"
 #include "Domain/Domain.hpp"
+#include "Domain/DomainHelpers.hpp"
 #include "Domain/ElementDistribution.hpp"
 #include "Domain/Structure/ElementId.hpp"
 #include "Domain/Structure/InitialElementIds.hpp"
 #include "Domain/Structure/SegmentId.hpp"
 #include "Domain/Structure/ZCurve.hpp"
+#include "Framework/TestHelpers.hpp"
 #include "NumericalAlgorithms/Spectral/Basis.hpp"
 #include "NumericalAlgorithms/Spectral/Quadrature.hpp"
 #include "Utilities/Algorithm.hpp"
 #include "Utilities/ConstantExpressions.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Literals.hpp"
 
 namespace {
 // Test the weighting done by `domain::get_element_costs` for a uniform cost
@@ -589,6 +595,110 @@ void test_proc_retrieval(
     }
   }
 }
+
+// Elements without cost don't change how the other elements are distributed,
+// and go to the proc of the element before them in the order of the blocks and
+// their Z-curves. In 1D the Z-curve of a block is the order of its elements, so
+// the 8 elements with a cost among the 16 elements of each of two blocks are
+// distributed like the 8 elements of each block with one refinement level less.
+void test_zero_cost_elements() {
+  MAKE_GENERATOR(generator);
+  std::uniform_real_distribution<double> cost_distribution{1.0, 10.0};
+  const auto domain = rectilinear_domain<1>(
+      Index<1>{2}, std::array<std::vector<double>, 1>{{{0.0, 1.0, 2.0}}});
+  const std::vector<std::array<size_t, 1>> fine_refinement(2, {{4}});
+  const std::vector<std::array<size_t, 1>> coarse_refinement(2, {{3}});
+  const auto element = [](const size_t block, const size_t refinement,
+                          const size_t index) {
+    return ElementId<1>{block, {{SegmentId{refinement, index}}}};
+  };
+  for (size_t trial = 0; trial < 20; ++trial) {
+    // Which of the 16 elements of each block have a cost. In the first trial
+    // the elements without cost are at the ends of the blocks
+    std::array<std::vector<bool>, 2> has_cost{};
+    for (auto& block_has_cost : has_cost) {
+      block_has_cost.assign(16, false);
+      std::fill(block_has_cost.begin() + 4, block_has_cost.begin() + 12, true);
+      if (trial > 0) {
+        std::shuffle(block_has_cost.begin(), block_has_cost.end(), generator);
+      }
+    }
+    std::unordered_map<ElementId<1>, double> fine_costs{};
+    std::unordered_map<ElementId<1>, double> coarse_costs{};
+    for (size_t block = 0; block < 2; ++block) {
+      size_t coarse_index = 0;
+      for (size_t index = 0; index < 16; ++index) {
+        if (gsl::at(has_cost, block)[index]) {
+          const double cost = cost_distribution(generator);
+          fine_costs[element(block, 4, index)] = cost;
+          coarse_costs[element(block, 3, coarse_index)] = cost;
+          ++coarse_index;
+        } else {
+          fine_costs[element(block, 4, index)] = 0.0;
+        }
+      }
+    }
+    for (const size_t number_of_procs : {1_st, 2_st, 3_st, 5_st, 8_st, 19_st}) {
+      for (const auto& procs_to_ignore :
+           {std::unordered_set<size_t>{}, std::unordered_set<size_t>{0, 2}}) {
+        CAPTURE(trial);
+        CAPTURE(has_cost);
+        CAPTURE(number_of_procs);
+        CAPTURE(procs_to_ignore);
+        const domain::BlockZCurveProcDistribution<1> fine{
+            fine_costs, number_of_procs, domain.blocks(), fine_refinement,
+            procs_to_ignore};
+        const domain::BlockZCurveProcDistribution<1> coarse{
+            coarse_costs, number_of_procs, domain.blocks(), coarse_refinement,
+            procs_to_ignore};
+        std::optional<size_t> previous_proc{};
+        for (size_t block = 0; block < 2; ++block) {
+          size_t coarse_index = 0;
+          for (size_t index = 0; index < 16; ++index) {
+            CAPTURE(block);
+            CAPTURE(index);
+            const size_t proc =
+                fine.get_proc_for_element(element(block, 4, index));
+            if (gsl::at(has_cost, block)[index]) {
+              CHECK(proc == coarse.get_proc_for_element(
+                                element(block, 3, coarse_index)));
+              ++coarse_index;
+            } else {
+              CHECK(proc ==
+                    previous_proc.value_or(procs_to_ignore.empty() ? 0 : 1));
+            }
+            previous_proc = proc;
+          }
+        }
+      }
+    }
+  }
+
+  // Without any cost all elements go to the first proc
+  std::unordered_map<ElementId<1>, double> no_costs{};
+  for (size_t block = 0; block < 2; ++block) {
+    for (size_t index = 0; index < 16; ++index) {
+      no_costs[element(block, 4, index)] = 0.0;
+    }
+  }
+  for (const auto& [procs_to_ignore, first_proc] :
+       {std::pair{std::unordered_set<size_t>{}, 0_st},
+        std::pair{std::unordered_set<size_t>{0, 2}, 1_st}}) {
+    const domain::BlockZCurveProcDistribution<1> all_zero{
+        no_costs, 4, domain.blocks(), fine_refinement, procs_to_ignore};
+    for (const auto& [element_id, cost] : no_costs) {
+      CHECK(all_zero.get_proc_for_element(element_id) == first_proc);
+    }
+  }
+
+#ifdef SPECTRE_DEBUG
+  auto negative_costs = no_costs;
+  negative_costs.at(element(1, 4, 3)) = -1.0;
+  CHECK_THROWS_WITH((domain::BlockZCurveProcDistribution<1>{
+                        negative_costs, 4, domain.blocks(), fine_refinement}),
+                    Catch::Matchers::ContainsSubstring("is negative (-1"));
+#endif  // SPECTRE_DEBUG
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.Domain.ElementDistribution", "[Domain][Unit]") {
@@ -598,6 +708,7 @@ SPECTRE_TEST_CASE("Unit.Domain.ElementDistribution", "[Domain][Unit]") {
   test_weighted_cost_function(
       domain::ElementWeight::NumGridPointsAndGridSpacing);
   test_extents_override();
+  test_zero_cost_elements();
 
   // Inputs for testing `BlockZCurveProcDistribution`
 
