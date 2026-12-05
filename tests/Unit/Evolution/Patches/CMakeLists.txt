@@ -15,6 +15,7 @@ target_link_libraries(
   DataStructures
   Domain
   DomainStructure
+  Parallel
   Patches
   Spectral
   Utilities

@@ -10,10 +10,12 @@
 #include <iosfwd>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "Domain/Structure/ElementId.hpp"
 #include "NumericalAlgorithms/Spectral/Mesh.hpp"
+#include "Parallel/Info.hpp"
 
 /// \cond
 template <size_t VolumeDim>
@@ -60,6 +62,9 @@ std::ostream& operator<<(std::ostream& os, Method method);
  *
  * As long as the `PatchKind` depends only on the element, every process
  * computes the same table.
+ *
+ * The table also decides where the patches run (`procs()`), and whether the
+ * elements outside patches avoid those processors (`dedicated_procs()`).
  */
 template <size_t Dim>
 class PatchTable {
@@ -100,7 +105,8 @@ class PatchTable {
       const std::vector<Block<Dim>>& blocks,
       const std::vector<std::array<size_t, Dim>>& initial_refinement_levels,
       const PatchKind& patch_kind,
-      const std::optional<size_t>& max_elements_per_patch = std::nullopt);
+      const std::optional<size_t>& max_elements_per_patch = std::nullopt,
+      bool dedicated_procs = false);
 
   /// The number of patches
   size_t number_of_patches() const { return element_ids_.size(); }
@@ -121,6 +127,23 @@ class PatchTable {
   /// The number of elements in all patches
   size_t number_of_elements() const { return locations_.size(); }
 
+  /// The number of initial elements that aren't in a patch
+  size_t number_of_elements_outside_patches() const {
+    return number_of_elements_outside_patches_;
+  }
+
+  /// Whether the elements outside patches (in the `DgElementArray`) avoid the
+  /// processors of the patches, so that the patches don't wait for them
+  bool dedicated_procs() const { return dedicated_procs_; }
+
+  /// The processor (PE) of each patch, avoiding the `procs_to_ignore` (see
+  /// `patch_procs()`). The `distributed_object` (e.g. the local
+  /// `Parallel::GlobalCache`) gives the processors of the nodes.
+  template <typename DistribObject>
+  std::vector<size_t> procs(
+      const DistribObject& distributed_object,
+      const std::unordered_set<size_t>& procs_to_ignore) const;
+
   // NOLINTNEXTLINE(google-runtime-references)
   void pup(PUP::er& p);
 
@@ -130,5 +153,45 @@ class PatchTable {
   std::vector<std::vector<ElementId<Dim>>> element_ids_{};
   std::vector<Kind> kinds_{};
   std::unordered_map<ElementId<Dim>, Location> locations_{};
+  size_t number_of_elements_outside_patches_ = 0;
+  bool dedicated_procs_ = false;
 };
+
+/*!
+ * \brief The processor (PE) of each of the `number_of_patches` patches.
+ *
+ * \details `procs_on_nodes[n]` are the processors of node (process) `n` that
+ * may hold patches. The patches are distributed round-robin over the nodes
+ * that have such processors, and the patches of a node round-robin over its
+ * processors, so patches on the same node run on different processors as long
+ * as there are enough. This balances the number of patches per node (e.g. per
+ * GPU), not per processor or by cost, and doesn't keep neighboring patches on
+ * the same node.
+ */
+std::vector<size_t> patch_procs(
+    size_t number_of_patches,
+    const std::vector<std::vector<size_t>>& procs_on_nodes);
+
+template <size_t Dim>
+template <typename DistribObject>
+std::vector<size_t> PatchTable<Dim>::procs(
+    const DistribObject& distributed_object,
+    const std::unordered_set<size_t>& procs_to_ignore) const {
+  const auto number_of_nodes =
+      Parallel::number_of_nodes<size_t>(distributed_object);
+  std::vector<std::vector<size_t>> procs_on_nodes(number_of_nodes);
+  for (size_t node = 0; node < number_of_nodes; ++node) {
+    const auto first_proc =
+        Parallel::first_proc_on_node<size_t>(node, distributed_object);
+    const auto number_of_procs =
+        Parallel::procs_on_node<size_t>(node, distributed_object);
+    for (size_t proc = first_proc; proc < first_proc + number_of_procs;
+         ++proc) {
+      if (not procs_to_ignore.contains(proc)) {
+        procs_on_nodes[node].push_back(proc);
+      }
+    }
+  }
+  return patch_procs(number_of_patches(), procs_on_nodes);
+}
 }  // namespace evolution::patches
