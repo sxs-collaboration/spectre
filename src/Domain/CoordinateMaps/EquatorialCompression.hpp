@@ -92,7 +92,8 @@ class EquatorialCompression {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{false};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{false};
 
  private:
   template <typename T>

@@ -101,7 +101,8 @@ class KerrHorizonConforming {
     return spin_parameter_ == std::array<double, 3>{0., 0., 0.};
   }
 
-  static constexpr bool supports_hessian{false};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{false};
 
   friend bool operator==(const KerrHorizonConforming& lhs,
                          const KerrHorizonConforming& rhs);

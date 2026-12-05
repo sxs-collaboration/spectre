@@ -331,7 +331,8 @@ class Frustum {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
  private:
   friend bool operator==(const Frustum& lhs, const Frustum& rhs);

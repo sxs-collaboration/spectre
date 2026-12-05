@@ -213,7 +213,8 @@ class FlatEndcap {
 
   static bool is_identity() { return false; }
 
-  static constexpr bool supports_hessian{false};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{false};
 
  private:
   friend bool operator==(const FlatEndcap& lhs, const FlatEndcap& rhs);

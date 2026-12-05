@@ -25,7 +25,7 @@ std::string get_unsupported_autodiff_maps_error(
   std::string unsupported_maps;
   const auto check_map = [&unsupported_maps, &maps](const auto index_v) {
     constexpr size_t index = decltype(index_v)::value;
-    if (not get<index>(maps)->supports_hessian()) {
+    if (not get<index>(maps)->supports_autodiff()) {
       if (not unsupported_maps.empty()) {
         unsupported_maps += ", ";
       }
@@ -65,9 +65,9 @@ bool Composition<Frames, Dim, std::index_sequence<Is...>>::is_identity() const {
 }
 
 template <typename Frames, size_t Dim, size_t... Is>
-bool Composition<Frames, Dim, std::index_sequence<Is...>>::supports_hessian()
+bool Composition<Frames, Dim, std::index_sequence<Is...>>::supports_autodiff()
     const {
-  return (... and get<Is>(maps_)->supports_hessian());
+  return (... and get<Is>(maps_)->supports_autodiff());
 }
 
 template <typename Frames, size_t Dim, size_t... Is>
@@ -138,7 +138,7 @@ Composition<Frames, Dim, std::index_sequence<Is...>>::inv_jacobian(
     tnsr::I<autodiff::HigherOrderDual<2, double>, Dim, SourceFrame>
         source_point,
     const double time, const FuncOfTimeMap& functions_of_time) const {
-  if (supports_hessian()) {
+  if (supports_autodiff()) {
     return inv_jacobian_impl(std::move(source_point), time, functions_of_time);
   } else {
     ERROR("At least one of the Maps does not support autodiff: "
@@ -153,7 +153,7 @@ Composition<Frames, Dim, std::index_sequence<Is...>>::inv_hessian(
     tnsr::I<double, Dim, SourceFrame> source_point,
     const InverseJacobian<double, Dim, SourceFrame, TargetFrame>& inverse_jac,
     const double time, const FuncOfTimeMap& functions_of_time) const {
-  if (supports_hessian()) {
+  if (supports_autodiff()) {
     return inv_hessian_impl(std::move(source_point), inverse_jac, time,
                             functions_of_time);
   } else {
@@ -170,7 +170,7 @@ Composition<Frames, Dim, std::index_sequence<Is...>>::inv_hessian(
     const InverseJacobian<DataVector, Dim, SourceFrame, TargetFrame>&
         inverse_jac,
     const double time, const FuncOfTimeMap& functions_of_time) const {
-  if (supports_hessian()) {
+  if (supports_autodiff()) {
     return inv_hessian_impl(std::move(source_point), inverse_jac, time,
                             functions_of_time);
   } else {

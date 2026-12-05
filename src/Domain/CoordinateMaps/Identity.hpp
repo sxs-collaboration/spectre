@@ -58,7 +58,8 @@ class Identity {
 
   bool is_identity() const { return true; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 };
 
 template <size_t Dim>

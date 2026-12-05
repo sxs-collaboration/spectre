@@ -964,7 +964,8 @@ class Wedge {
 
   static constexpr bool is_identity() { return false; }
 
-  static constexpr bool supports_hessian{true};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{true};
 
  private:
   // maps between 2D and 3D choices for coordinate axis orientations

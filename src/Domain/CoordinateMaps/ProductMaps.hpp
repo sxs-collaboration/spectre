@@ -64,8 +64,9 @@ class ProductOf2Maps {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{Map1::supports_hessian and
-                                          Map2::supports_hessian};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{Map1::supports_autodiff and
+                                          Map2::supports_autodiff};
 
  private:
   friend bool operator==(const ProductOf2Maps& lhs, const ProductOf2Maps& rhs) {
@@ -115,9 +116,10 @@ class ProductOf3Maps {
 
   bool is_identity() const { return is_identity_; }
 
-  static constexpr bool supports_hessian{Map1::supports_hessian and
-                                          Map2::supports_hessian and
-                                          Map3::supports_hessian};
+  /// Whether the Hessians of this map can be computed with autodiff
+  static constexpr bool supports_autodiff{Map1::supports_autodiff and
+                                          Map2::supports_autodiff and
+                                          Map3::supports_autodiff};
 
  private:
   friend bool operator==(const ProductOf3Maps& lhs, const ProductOf3Maps& rhs) {

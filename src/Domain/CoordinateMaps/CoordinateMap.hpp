@@ -91,7 +91,7 @@ std::string get_unsupported_autodiff_maps_error() {
   size_t index = 0;
   (
       [&]() {
-        if constexpr (not Maps::supports_hessian) {
+        if constexpr (not Maps::supports_autodiff) {
           if (not unsupported_maps.empty()) {
             unsupported_maps += ", ";
           }
@@ -152,7 +152,7 @@ class CoordinateMapBase : public PUP::able {
       const = 0;
 
   /// Returns `true` if this CoordinateMap supports autodiff
-  virtual bool supports_hessian() const = 0;
+  virtual bool supports_autodiff() const = 0;
 
   /// @{
   /// Apply the `Maps` to the point(s) `source_point`
@@ -363,8 +363,8 @@ class CoordinateMap
   }
 
   /// Returns `true` if this coordinate map supports hessian
-  bool supports_hessian() const override {
-    return (Maps::supports_hessian && ...);
+  bool supports_autodiff() const override {
+    return (Maps::supports_autodiff && ...);
   }
 
   /// @{
@@ -395,7 +395,7 @@ class CoordinateMap
           source_point,
       const double time = std::numeric_limits<double>::signaling_NaN(),
       const FunctionsOfTimeMap& functions_of_time = {}) const override {
-    if constexpr ((Maps::supports_hessian && ...)) {
+    if constexpr ((Maps::supports_autodiff && ...)) {
       return call_impl(std::move(source_point), time, functions_of_time,
                        std::make_index_sequence<sizeof...(Maps)>{});
     } else {
@@ -410,7 +410,7 @@ class CoordinateMap
                  source_point,
              const double time = std::numeric_limits<double>::signaling_NaN(),
              const FunctionsOfTimeMap& functions_of_time = {}) const override {
-    if constexpr ((Maps::supports_hessian && ...)) {
+    if constexpr ((Maps::supports_autodiff && ...)) {
       return call_impl(std::move(source_point), time, functions_of_time,
                        std::make_index_sequence<sizeof...(Maps)>{});
     } else {
@@ -456,7 +456,7 @@ class CoordinateMap
           source_point,
       const double time = std::numeric_limits<double>::signaling_NaN(),
       const FunctionsOfTimeMap& functions_of_time = {}) const override {
-    if constexpr ((Maps::supports_hessian && ...)) {
+    if constexpr ((Maps::supports_autodiff && ...)) {
       return inv_jacobian_impl(std::move(source_point), time,
                                functions_of_time);
     } else {
@@ -506,7 +506,7 @@ class CoordinateMap
           inverse_jac,
       const double time = std::numeric_limits<double>::signaling_NaN(),
       const FunctionsOfTimeMap& functions_of_time = {}) const override {
-    if constexpr ((Maps::supports_hessian && ...)) {
+    if constexpr ((Maps::supports_autodiff && ...)) {
       return inv_hessian_impl(std::move(source_point), inverse_jac, time,
                               functions_of_time);
     } else {
@@ -521,7 +521,7 @@ class CoordinateMap
           inverse_jac,
       const double time = std::numeric_limits<double>::signaling_NaN(),
       const FunctionsOfTimeMap& functions_of_time = {}) const override {
-    if constexpr ((Maps::supports_hessian && ...)) {
+    if constexpr ((Maps::supports_autodiff && ...)) {
       return inv_hessian_impl(std::move(source_point), inverse_jac, time,
                               functions_of_time);
     } else {
