@@ -165,6 +165,29 @@ void PatchTable<Dim>::pup(PUP::er& p) {
   p | locations_;
 }
 
+std::vector<size_t> patch_procs(
+    const size_t number_of_patches,
+    const std::vector<std::vector<size_t>>& procs_on_nodes) {
+  std::vector<const std::vector<size_t>*> nodes{};
+  for (const auto& procs : procs_on_nodes) {
+    if (not procs.empty()) {
+      nodes.push_back(&procs);
+    }
+  }
+  if (nodes.empty() and number_of_patches > 0) {
+    ERROR("All processors of the "
+          << procs_on_nodes.size()
+          << " nodes are ignored, so none can hold the " << number_of_patches
+          << " patches.");
+  }
+  std::vector<size_t> result(number_of_patches);
+  for (size_t patch = 0; patch < number_of_patches; ++patch) {
+    const auto& procs = *nodes[patch % nodes.size()];
+    result[patch] = procs[(patch / nodes.size()) % procs.size()];
+  }
+  return result;
+}
+
 #define DIM(data) BOOST_PP_TUPLE_ELEM(0, data)
 
 #define INSTANTIATION(r, data) template class PatchTable<DIM(data)>;

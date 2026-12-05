@@ -16,6 +16,7 @@ target_link_libraries(
   Domain
   DomainStructure
   ElementPatches
+  Parallel
   Spectral
   Utilities
   )
