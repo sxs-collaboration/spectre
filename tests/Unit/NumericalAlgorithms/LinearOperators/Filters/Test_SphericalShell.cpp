@@ -704,6 +704,15 @@ void test_supports_mesh() {
       Mesh<3>{4, Spectral::Basis::Legendre, Spectral::Quadrature::Gauss}));
 }
 
+void test_number_of_filtered_modes() {
+  INFO("Number of filtered modes");
+  const auto filter = make_filter(2, 16, 8, true, std::nullopt, false, false,
+                                  std::nullopt, std::nullopt);
+  CHECK_THROWS_WITH(
+      filter.number_of_filtered_modes(make_shell_mesh(4, 2)),
+      Catch::Matchers::ContainsSubstring("is not implemented yet"));
+}
+
 void test_option_parsing() {
   INFO("Option parsing");
   using Filter = SphericalShellFilter;
@@ -813,5 +822,6 @@ SPECTRE_TEST_CASE(
   test_apply_on_boundary();
   test_cached_matrices_follow_ell_max();
   test_supports_mesh();
+  test_number_of_filtered_modes();
   test_option_parsing();
 }

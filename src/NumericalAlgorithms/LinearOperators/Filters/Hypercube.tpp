@@ -5,6 +5,8 @@
 
 #include "NumericalAlgorithms/LinearOperators/Filters/Hypercube.hpp"
 
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -20,6 +22,7 @@
 #include "DataStructures/Matrix.hpp"
 #include "DataStructures/Variables.hpp"
 #include "Domain/Structure/BlockGroups.hpp"
+#include "NumericalAlgorithms/LinearOperators/Filters/Detail.hpp"
 #include "NumericalAlgorithms/Spectral/Basis.hpp"
 #include "NumericalAlgorithms/Spectral/Filtering.hpp"
 #include "NumericalAlgorithms/Spectral/MaximumNumberOfPoints.hpp"
@@ -32,6 +35,7 @@
 #include "Utilities/ErrorHandling/Assert.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Literals.hpp"
 #include "Utilities/MakeArray.hpp"
 #include "Utilities/Serialization/PupStlCpp17.hpp"
 #include "Utilities/StaticCache.hpp"
@@ -143,6 +147,39 @@ bool Hypercube<Dim, TagList>::supports_mesh(const Mesh<Dim>& mesh) const {
     }
   }
   return true;
+}
+
+template <size_t Dim, typename TagList>
+std::array<size_t, Dim> Hypercube<Dim, TagList>::number_of_filtered_modes(
+    const Mesh<Dim>& mesh) const {
+  auto result = make_array<Dim>(0_st);
+  if (not enable_ or not(volume_filter_on_substep_ or
+                         volume_filter_every_n_steps_.has_value())) {
+    return result;
+  }
+  for (size_t d = 0; d < Dim; ++d) {
+    if (not detail::is_legendre_or_chebyshev(mesh.basis(d),
+                                             mesh.quadrature(d))) {
+      ERROR(
+          "The number of modes that the Hypercube filter removes is only "
+          "implemented for the Legendre and Chebyshev bases so far, but "
+          "direction "
+          << d << " of the mesh " << mesh << " has basis " << mesh.basis(d)
+          << ".");
+    }
+    // The filter scales mode i by exp(-36 (i / N)^(2 m)), see
+    // `Spectral::filtering::exponential_filter`.
+    const size_t order = mesh.extents(d) - 1;
+    double removed = 0.0;
+    for (size_t i = 1; i <= order; ++i) {
+      removed +=
+          1.0 -
+          exp(-36.0 * pow(static_cast<double>(i) / static_cast<double>(order),
+                          2 * half_power_));
+    }
+    gsl::at(result, d) = static_cast<size_t>(std::round(removed));
+  }
+  return result;
 }
 
 template <size_t Dim, typename TagList>

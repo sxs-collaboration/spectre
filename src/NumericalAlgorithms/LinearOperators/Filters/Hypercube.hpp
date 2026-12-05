@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <optional>
 #include <pup.h>
@@ -176,6 +177,14 @@ class Hypercube : public Filter<Dim, TagList> {
   bool need_jacobians() const override { return false; }
 
   bool supports_mesh(const Mesh<Dim>& mesh) const override;
+
+  /// \brief The number of highest modes that the volume filter removes in
+  /// each logical direction of the `mesh`, see
+  /// `Filters::Filter::number_of_filtered_modes`.
+  ///
+  /// Only implemented for the Legendre and Chebyshev bases so far.
+  std::array<size_t, Dim> number_of_filtered_modes(
+      const Mesh<Dim>& mesh) const override;
 
   std::string name() const override { return "Hypercube"; }
 

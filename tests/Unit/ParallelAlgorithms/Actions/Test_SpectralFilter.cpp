@@ -3,6 +3,7 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -102,6 +103,10 @@ class MockFilter : public FilterBase {
   bool need_jacobians() const override { return need_jacs_; }
   bool supports_mesh(const Mesh<1>& /*mesh*/) const override {
     return supports_mesh_;
+  }
+  std::array<size_t, 1> number_of_filtered_modes(
+      const Mesh<1>& /*mesh*/) const override {
+    return {{0}};
   }
   std::string name() const override { return "MockFilter"; }
   bool is_equal(const FilterBase& other) const override {
