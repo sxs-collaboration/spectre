@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -35,16 +36,19 @@
 #include "NumericalAlgorithms/LinearOperators/Filters/Hypercube.tpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/None.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/None.tpp"
+#include "NumericalAlgorithms/LinearOperators/PowerMonitors.hpp"
 #include "NumericalAlgorithms/Spectral/Basis.hpp"
 #include "NumericalAlgorithms/Spectral/Filtering.hpp"
 #include "NumericalAlgorithms/Spectral/MaximumNumberOfPoints.hpp"
 #include "NumericalAlgorithms/Spectral/Mesh.hpp"
 #include "NumericalAlgorithms/Spectral/MinimumNumberOfPoints.hpp"
+#include "NumericalAlgorithms/Spectral/ModalToNodalMatrix.hpp"
 #include "NumericalAlgorithms/Spectral/Parity.hpp"
 #include "NumericalAlgorithms/Spectral/ParityFromSymmetry.hpp"
 #include "NumericalAlgorithms/Spectral/Quadrature.hpp"
 #include "Utilities/GetOutput.hpp"
 #include "Utilities/Gsl.hpp"
+#include "Utilities/Literals.hpp"
 #include "Utilities/MakeArray.hpp"
 #include "Utilities/Serialization/RegisterDerivedClassesWithCharm.hpp"
 #include "Utilities/StdArrayHelpers.hpp"
@@ -1097,6 +1101,87 @@ void test_is_equal() {
   CHECK_FALSE(pa->is_equal(*pnone));
 }
 
+// The number of modes that the `filter` removes in the `dimension`, counted as
+// SpEC does by default: the filter is applied to the function whose modes in
+// the `dimension` are all one, and the parts that it removes from the modes
+// are added up and rounded.
+template <size_t Dim>
+size_t measure_number_of_filtered_modes(const HypercubeFilter<Dim>& filter,
+                                        const Mesh<Dim>& mesh,
+                                        const size_t dimension) {
+  // An empty matrix leaves a dimension untouched, so the function is constant
+  // in the other dimensions.
+  const Matrix identity{};
+  auto modal_to_nodal = make_array<Dim>(std::cref(identity));
+  gsl::at(modal_to_nodal, dimension) =
+      std::cref(Spectral::modal_to_nodal_matrix(mesh.slice_through(dimension)));
+  const DataVector ones(mesh.number_of_grid_points(), 1.0);
+  Variables<TagList<Dim>> vars(mesh.number_of_grid_points(), 0.0);
+  auto& function = get(get<Tags::ScalarVar>(vars));
+  apply_matrices(make_not_null(&function), modal_to_nodal, ones,
+                 mesh.extents());
+  filter.apply_in_volume(make_not_null(&vars), mesh, std::nullopt,
+                         std::nullopt);
+  // The modes were all one, so the power monitors are what remains of them
+  const auto power = PowerMonitors::spec_power_monitors(function, mesh);
+  double removed = 0.0;
+  for (const double remaining : gsl::at(power, dimension)) {
+    removed += 1.0 - remaining;
+  }
+  return static_cast<size_t>(std::round(removed));
+}
+
+template <size_t Dim>
+void test_number_of_filtered_modes() {
+  INFO("Number of filtered modes");
+  CAPTURE(Dim);
+  // Reuse kFilterHalfPower so the static cache stays consistent across tests.
+  const auto on_substeps =
+      HypercubeFilter<Dim>(kFilterHalfPower, true, std::nullopt, true, false,
+                           std::nullopt, std::nullopt);
+  const auto every_five_steps = HypercubeFilter<Dim>(
+      kFilterHalfPower, true, std::nullopt, false, false, 5, std::nullopt);
+  const auto only_on_boundaries = HypercubeFilter<Dim>(
+      kFilterHalfPower, true, std::nullopt, false, true, std::nullopt, 5);
+  const auto disabled =
+      HypercubeFilter<Dim>(kFilterHalfPower, false, std::nullopt, true, false,
+                           std::nullopt, std::nullopt);
+  // With a half power of 4 the filter removes 2, 3 and 5 modes from 5, 8 and
+  // 12 grid points.
+  const std::array<size_t, 3> all_extents{{5, 8, 12}};
+  const std::array<size_t, 3> all_expected{{2, 3, 5}};
+  std::array<size_t, Dim> extents{};
+  std::array<size_t, Dim> expected{};
+  for (size_t d = 0; d < Dim; ++d) {
+    gsl::at(extents, d) = gsl::at(all_extents, d);
+    gsl::at(expected, d) = gsl::at(all_expected, d);
+  }
+  for (const auto basis :
+       {Spectral::Basis::Legendre, Spectral::Basis::Chebyshev}) {
+    for (const auto quadrature :
+         {Spectral::Quadrature::Gauss, Spectral::Quadrature::GaussLobatto}) {
+      CAPTURE(basis);
+      CAPTURE(quadrature);
+      const Mesh<Dim> mesh{extents, basis, quadrature};
+      CHECK(on_substeps.number_of_filtered_modes(mesh) == expected);
+      CHECK(every_five_steps.number_of_filtered_modes(mesh) == expected);
+      for (size_t d = 0; d < Dim; ++d) {
+        CHECK(measure_number_of_filtered_modes(on_substeps, mesh, d) ==
+              gsl::at(expected, d));
+      }
+      // A filter that is not applied in the volume removes no modes
+      CHECK(only_on_boundaries.number_of_filtered_modes(mesh) ==
+            make_array<Dim>(0_st));
+      CHECK(disabled.number_of_filtered_modes(mesh) == make_array<Dim>(0_st));
+    }
+  }
+  CHECK_THROWS_WITH(
+      on_substeps.number_of_filtered_modes(Mesh<Dim>{
+          4, Spectral::Basis::Fourier, Spectral::Quadrature::Equiangular}),
+      Catch::Matchers::ContainsSubstring(
+          "is only implemented for the Legendre and Chebyshev bases so far"));
+}
+
 void test_cartoon() {
   INFO("Cartoon basis");
   // Cartoon meshes are 1-point and the resulting 1x1 filter matrix is the
@@ -1146,6 +1231,10 @@ SPECTRE_TEST_CASE("Unit.Numerical.LinearOperators.Filter.Cube",
   test_option_parsing<1>();
   test_option_parsing<2>();
   test_option_parsing<3>();
+
+  test_number_of_filtered_modes<1>();
+  test_number_of_filtered_modes<2>();
+  test_number_of_filtered_modes<3>();
 
   test_supports_mesh();
   test_cartoon();

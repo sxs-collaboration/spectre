@@ -5,6 +5,8 @@
 
 #include "NumericalAlgorithms/LinearOperators/Filters/None.hpp"
 
+#include <array>
+#include <cstddef>
 #include <optional>
 #include <pup_stl.h>
 #include <string>
@@ -15,6 +17,8 @@
 #include "NumericalAlgorithms/Spectral/Mesh.hpp"
 #include "Options/ParseError.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
+#include "Utilities/Literals.hpp"
+#include "Utilities/MakeArray.hpp"
 #include "Utilities/Serialization/PupStlCpp17.hpp"
 
 namespace Filters {
@@ -65,6 +69,12 @@ void None<Dim, TagList>::set_blocks_to_filter(
   }
   blocks_to_filter_ = domain::block_ids_from_names(
       blocks_and_groups_to_filter_.value(), all_block_names, block_groups);
+}
+
+template <size_t Dim, typename TagList>
+std::array<size_t, Dim> None<Dim, TagList>::number_of_filtered_modes(
+    const Mesh<Dim>& /*mesh*/) const {
+  return make_array<Dim>(0_st);
 }
 
 template <size_t Dim, typename TagList>

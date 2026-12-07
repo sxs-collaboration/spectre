@@ -149,6 +149,14 @@ bool FilledSphere<TagList>::supports_mesh(const Mesh<3>& mesh) const {
 }
 
 template <typename TagList>
+[[noreturn]] std::array<size_t, 3>
+FilledSphere<TagList>::number_of_filtered_modes(const Mesh<3>& /*mesh*/) const {
+  ERROR(
+      "The number of modes that the FilledSphere filter removes is not "
+      "implemented yet.");
+}
+
+template <typename TagList>
 void FilledSphere<TagList>::apply_in_volume(
     const gsl::not_null<Variables<TagList>*> vars, const Mesh<3>& mesh,
     const std::optional<

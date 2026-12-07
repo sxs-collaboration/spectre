@@ -173,6 +173,15 @@ bool FilledCylinder<TagList>::supports_mesh(const Mesh<3>& mesh) const {
 }
 
 template <typename TagList>
+[[noreturn]] std::array<size_t, 3>
+FilledCylinder<TagList>::number_of_filtered_modes(
+    const Mesh<3>& /*mesh*/) const {
+  ERROR(
+      "The number of modes that the FilledCylinder filter removes is not "
+      "implemented yet.");
+}
+
+template <typename TagList>
 const Matrix& FilledCylinder<TagList>::exponential_filter_matrix(
     const std::optional<size_t> half_power, const Mesh<1>& mesh_1d,
     SingleExtentCache& cache) const {

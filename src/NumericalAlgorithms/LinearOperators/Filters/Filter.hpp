@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -117,6 +118,17 @@ class Filter : public PUP::able {
 
   /// \brief Returns `true` if this filter can filter the `mesh`.
   virtual bool supports_mesh(const Mesh<Dim>& mesh) const = 0;
+
+  /*!
+   * \brief The number of highest modes that the volume filter removes in each
+   * logical direction of the `mesh`.
+   *
+   * \details A filter that damps the modes gradually removes a part
+   * \f$1 - \sigma(i / N)\f$ of each mode. These parts are added up and
+   * rounded, which is how SpEC counts the filtered modes by default.
+   */
+  virtual std::array<size_t, Dim> number_of_filtered_modes(
+      const Mesh<Dim>& mesh) const = 0;
 
   /// \brief A human-readable name for the concrete filter type, used in
   /// diagnostics.
