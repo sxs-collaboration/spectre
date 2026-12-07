@@ -297,6 +297,7 @@ long_lines() {
               'Doxyfile.in$' \
               'containers/CodingAgents.def$' \
               'containers/Dockerfile.buildenv$' \
+              'containers/Dockerfile.release$' \
               'containers/Dockerfile.travis$' \
               'docs/DevGuide/Travis.md' \
               'docs/MainSite/Main.md' \
