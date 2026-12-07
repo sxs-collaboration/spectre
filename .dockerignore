@@ -8,6 +8,7 @@
 # we create our own `build` directory in the container
 build*
 containers/Dockerfile.buildenv
+containers/Dockerfile.release
 
 # COPY . is used by the deployment images. Never embed checkout authentication
 # (including credentials persisted by actions/checkout) or local credentials.

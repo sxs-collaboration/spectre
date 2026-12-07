@@ -35,8 +35,7 @@
 #   -t sxscollaboration/spectre:dev
 #
 # Docker must be run as root on your machine. There are several images in
-# this Dockerfile, but you can ignore the 'deploy_static_execs_and_libs' since
-# it's only used in CI. Here is how to build them for x86_64 (for Apple Silicon,
+# this Dockerfile. Here is how to build them for x86_64 (for Apple Silicon,
 # replace linux/amd64 with linux/arm64):
 #
 # 1. `dev`
@@ -99,14 +98,8 @@
 #
 #   docker push sxscollaboration/spectre:demo
 #
-# 4. `deploy_static_execs_and_libs` This is used for building portable
-#    executables and libraries for releases. It is built in CI (see
-#    `.github/workflows/DeployStaticExecutables.yaml`), but you can build it
-#    yourself if you are debugging the container build (replace linux/amd64
-#    with linux/arm64 for ARM64):
-#
-#  docker build --target deploy_static_execs_and_libs --platform linux/amd64 \
-#    -f ./containers/Dockerfile.buildenv .
+# The portable executables and libraries for releases are built from
+# `Dockerfile.release` instead.
 ARG UBUNTU_VERSION=26.04
 FROM ubuntu:${UBUNTU_VERSION} AS base
 
@@ -587,113 +580,3 @@ RUN if [ "$TARGETARCH" = "$BUILDARCH" ] ; then \
     ; fi
 
 RUN pip3 --no-cache-dir install jupyterlab
-
-# Used for compiling the static executables and libraries during CI so that we
-# can release statically linked versions of our executables and libraries
-# for other groups to use.
-#
-# We build in the manylinux_2_28 image (AlmaLinux 8), which is the standard
-# environment for building portable Linux binaries such as Python wheels. Its
-# compiler (gcc-toolset) produces binaries that need only glibc 2.28 and the
-# system libstdc++ of RHEL 8, so they run on most Linux distributions. We link
-# all other dependencies statically. Where the AlmaLinux packages don't provide
-# static libraries (or are too old) we build them from source, and SpECTRE's
-# build system fetches the remaining dependencies (SPECTRE_FETCH_MISSING_DEPS).
-FROM quay.io/pypa/manylinux_2_28:2026.11.14-1 AS deploy_static_execs_and_libs
-ARG TARGETARCH
-ARG PARALLEL_MAKE_ARG=-j4
-
-RUN dnf install -y dnf-plugins-core \
-    && dnf config-manager --set-enabled powertools \
-    && dnf install -y openblas-devel openblas-static zlib-static \
-    && dnf clean all
-
-WORKDIR /sxscollaboration
-
-# - Boost
-RUN curl -fsSL https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.gz \
-        | tar xz \
-    && cd boost_1_83_0 \
-    && ./bootstrap.sh --with-libraries=program_options --prefix=/usr/local \
-    && ./b2 ${PARALLEL_MAKE_ARG} cxxstd=20 variant=release link=static \
-        cxxflags=-fPIC install \
-    && cd .. && rm -rf boost_1_83_0
-# - GSL
-RUN curl -fsSL https://ftp.gnu.org/gnu/gsl/gsl-2.8.tar.gz | tar xz \
-    && cd gsl-2.8 \
-    && ./configure --prefix=/usr/local --disable-shared --with-pic \
-    && make ${PARALLEL_MAKE_ARG} && make install \
-    && cd .. && rm -rf gsl-2.8
-# - HDF5
-RUN curl -fsSL https://github.com/HDFGroup/hdf5/releases/download/hdf5_1.14.6/hdf5-1.14.6.tar.gz \
-        | tar xz \
-    && cd hdf5-1.14.6 \
-    && ./configure --prefix=/usr/local --disable-shared --with-pic \
-        --with-zlib --disable-tests --disable-tools \
-    && make ${PARALLEL_MAKE_ARG} && make install \
-    && cd .. && rm -rf hdf5-1.14.6
-# - Charm++ (see the `dev` stage for details)
-RUN CHARM_ARCH=$(uname -m | sed 's/aarch64/arm8/') \
-    && git clone --single-branch --branch v8.0.0 --depth 1 \
-        https://github.com/UIUC-PPL/charm charm \
-    && cd charm \
-    && sed -i 's/cmake_minimum_required(VERSION 3.4...3.5)/cmake_minimum_required(VERSION 3.5)/' CMakeLists.txt \
-    && ./build charm++ multicore-linux-${CHARM_ARCH} gcc \
-        ${PARALLEL_MAKE_ARG} -O2 --build-shared --with-production \
-        --disable-tls
-
-COPY . spectre/
-
-# Build SpECTRE with static libraries.
-# Architecture-specific settings: OVERRIDE_ARCH=haswell (which emits
-# `-march=haswell -mno-avx512f`) is x86-only. On arm64 we target armv8.2-a since
-# this is what GitHub runners guarantee and also will support Apple M1
-# (ARMv8.4-A), and NVIDIA Grace (ARMv9.0-A) chips. On arm64 we also pass
-# `-Wno-psabi` to silence GCC's verbose -Wpsabi notes about the std::pair
-# argument-passing ABI change introduced in GCC 10.1 (harmless here since the
-# whole build uses one GCC, but they flood the log).
-# We build `module_All` first so every Charm++ interface header (`*.decl.h`/
-# `*.def.h`) is generated before the serial (`-j1`) executable compile. Some
-# libraries (e.g. Time) include these headers transitively via GlobalCache.hpp
-# without an explicit dependency on the generating target, so at `-j1` the
-# executable compile can otherwise race ahead of header generation and fail.
-# The `BundledExporter` shared library gets the static libraries linked in, so
-# we compile everything as position-independent code. The shared linker flags
-# hide the symbols of the static libraries so they can't clash with the
-# libraries of the program that loads the exporter (e.g. its own HDF5), and
-# strip the library to reduce its size.
-RUN if [ "$TARGETARCH" = "arm64" ]; then \
-      ARCH_ARGS="-D OVERRIDE_ARCH=armv8.2-a \
-        -D CMAKE_CXX_FLAGS=-Wno-psabi -D CMAKE_C_FLAGS=-Wno-psabi"; \
-    else \
-      ARCH_ARGS="-D OVERRIDE_ARCH=haswell"; \
-    fi \
-    && mkdir spectre/build && cd spectre/build \
-    && cmake \
-    -D CMAKE_BUILD_TYPE=Release \
-    -D DEBUG_SYMBOLS=OFF \
-    -D BUILD_TESTING=OFF \
-    -D BUILD_PYTHON_BINDINGS=OFF \
-    -D BOOTSTRAP_PY_DEPS=OFF \
-    -D BOOTSTRAP_PY_DEV_DEPS=OFF \
-    -D MEMORY_ALLOCATOR=SYSTEM \
-    -D BUILD_SHARED_LIBS=OFF \
-    -D ENABLE_PARAVIEW=OFF \
-    -D CHARM_ROOT=$(echo /sxscollaboration/charm/multicore-linux-*-gcc) \
-    -D SPECTRE_FETCH_MISSING_DEPS=ON \
-    -D Boost_USE_STATIC_LIBS=ON \
-    -D BLA_STATIC=ON \
-    -D GSL_STATIC=ON \
-    -D HDF5_USE_STATIC_LIBRARIES=ON \
-    -D SPECTRE_Fortran_STATIC_LIBS=ON \
-    -D USE_GIT_HOOKS=OFF \
-    $ARCH_ARGS \
-    -D CMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc" \
-    -D CMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -D CMAKE_SHARED_LINKER_FLAGS="-static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -s" \
-    -D BUILD_DOCS=OFF \
-    -D USE_CCACHE=OFF \
-    .. \
-    && make ${PARALLEL_MAKE_ARG} module_All \
-    && make -j1 CharacteristicExtract PreprocessCceWorldtube \
-    WriteCceWorldtubeCoordsToFile BundledExporter
