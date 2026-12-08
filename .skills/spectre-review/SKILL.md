@@ -7,16 +7,23 @@ Perform a thorough code review of SpECTRE changes. Follow every step below
 precisely. The full SpECTRE code rules reference (provide to review agents):
 !`tail -n +5 .claude/rules/Cxx.md`
 
+Each shell command runs in a new shell, so variables set in one command are
+gone in the next. Where a step sets a shell variable that a later command
+uses (e.g. `WORKTREE`), print its value and write the literal value into the
+later commands.
+
 ## Step 1: Parse Arguments & Acquire Diff
 
 Parse `$ARGUMENTS`:
 - **Number present** (e.g. `1234`): PR mode. Fetch with:
   `gh pr diff <N> --repo sxs-collaboration/spectre` and
   `gh pr view <N> --repo sxs-collaboration/spectre --json
-  title,body,headRefName,baseRefName`
+  title,body,headRefName,baseRefName,headRefOid`
+  Then set up the review root as described in "PR mode: review root" below.
 - **No number**: Local mode. Use `git diff develop...HEAD` for committed
   changes, plus `git diff` and `git diff --cached` for uncommitted changes. If
-  no diff, fall back to `git diff HEAD~1`.
+  no diff, fall back to `git diff HEAD~1`. The review root is the repository
+  top level.
 - **"clang-tidy" present**: Enable the clang-tidy step.
 - **"coverage" present**: Enable the targeted code coverage step.
 
@@ -25,7 +32,44 @@ Save the diff. Extract the list of changed files categorized by type (C++
 
 Create a task list tracking all review steps.
 
+### PR mode: review root
+
+The **review root** is the one source tree that all later steps read. It must
+be at the PR head commit (`headRefOid`), so that files and line numbers match
+the diff. Never stash, check out a branch, or otherwise change the main
+checkout to get there.
+
+- **In place**: if the main checkout is at the PR head and has no changes to
+  tracked files, i.e. this succeeds:
+  ```
+  [ "$(git rev-parse HEAD)" = "<headRefOid>" ] &&
+    [ -z "$(git status --porcelain --untracked-files=no)" ]
+  ```
+  then the review root is the repository top level. Do not create a worktree.
+- **Worktree**: otherwise fetch the PR head and check it out, detached, in a
+  git-ignored directory:
+  ```
+  git fetch https://github.com/sxs-collaboration/spectre.git pull/<N>/head
+  ROOT=$(git rev-parse --show-toplevel)
+  WORKTREE="$ROOT/build-review-pr-<N>"
+  git worktree remove --force "$WORKTREE" 2>/dev/null
+  git worktree prune
+  git worktree add --detach "$WORKTREE" <headRefOid>
+  echo "$WORKTREE"
+  ```
+  The `git worktree remove` clears a leftover of an earlier run that did not
+  finish. If `git rev-parse FETCH_HEAD` is not `headRefOid` (the PR was pushed
+  to in between), fetch the diff and PR data again and repeat, once. The
+  review root is `$WORKTREE`. Remove it in Step 9, and also if a later step
+  aborts the review: `git worktree remove --force "$WORKTREE"`.
+
+Read, grep, and run tools on the changed files only under the review root. In
+findings and in the report, give paths relative to the repository top level
+(`src/...`), never with the worktree prefix.
+
 ## Step 2: Formatting Checks (run in parallel)
+
+Run these on the files under the review root.
 
 ### C++ (clang-format)
 For each changed C++ file:
@@ -43,9 +87,9 @@ isort --check-only --diff FILEPATH
 
 ## Step 3: CI Pre-Checks on Changed Files (run in parallel)
 
-Check each changed file for issues that SpECTRE CI (`tools/FileTestDefs.sh`,
-`tools/CheckFiles.sh`) will flag. Only check lines/patterns introduced in the
-diff, not pre-existing issues.
+Check each changed file (under the review root) for issues that SpECTRE CI
+(`tools/FileTestDefs.sh`, `tools/CheckFiles.sh`) will flag. Only check
+lines/patterns introduced in the diff, not pre-existing issues.
 
 **All files**: lines >80 chars (excluding URLs, NOLINT, #include, \snippet,
 \image, \link, import); missing MIT license header; no final newline; tabs;
@@ -93,7 +137,10 @@ rebaseme, testing, rebase.
 ## Step 4: Code Review (2 Parallel Agents)
 
 Launch 2 parallel agents. Provide each with the full diff and the
-SpECTRE code rules reference shown above, and give both this bar:
+SpECTRE code rules reference shown above. Give each the absolute path of the
+review root and tell it to read and search source files only under that path
+(the `src/...` and `tests/...` paths below are relative to it), and to report
+paths relative to the repository top level. Give both this bar:
 - Report only issues with a realistic failure scenario: a concrete input or
   usage that can actually occur in this project (e.g. the options in the
   input files under `tests/InputFiles/`, 1D/2D/3D instantiations, the
@@ -103,9 +150,9 @@ SpECTRE code rules reference shown above, and give both this bar:
   goes wrong.
 - A violation of the code rules reference is always a finding; it does not
   need a failure scenario.
-- Other issues without a scenario (theoretical inputs, hypothetical misuse, unlikely
-  combinations of external states) are not findings. List them, if at all,
-  in one line each as edge cases.
+- Other issues without a scenario (theoretical inputs, hypothetical misuse,
+  unlikely combinations of external states) are not findings. List them, if
+  at all, in one line each as edge cases.
 - Do not aim for a number of findings: "no issues" is a valid result.
 
 ### Agent A: Style, Patterns & Idioms
@@ -156,6 +203,12 @@ Instructions for the agent:
 ## Step 5: clang-tidy (if requested, run in parallel)
 
 If "clang-tidy" was in arguments:
+
+In PR mode with a worktree review root, skip this step and report: "clang-tidy
+skipped: it needs a build of the PR. Check out the PR
+(`gh pr checkout <N>`), build, and re-run."
+
+Otherwise:
 1. Check for `build/compile_commands.json`. If missing, report that clang-tidy
    requires a configured build directory and skip.
 2. For each changed `.cpp` file: `clang-tidy -p build/ FILEPATH 2>&1`
@@ -164,7 +217,13 @@ If "clang-tidy" was in arguments:
 ## Step 6: Code Coverage (if requested, run in parallel)
 
 If "coverage" was in arguments:
-Read `references/coverage-steps.md` and follow those instructions exactly.
+
+In PR mode with a worktree review root, skip this step and report: "Coverage
+skipped: it needs a build of the PR. Check out the PR
+(`gh pr checkout <N>`), build, and re-run in local mode."
+
+Otherwise read `references/coverage-steps.md` and follow those instructions
+exactly.
 
 ## Step 7: Self-Review Prune
 
@@ -208,3 +267,6 @@ After receiving the critique agent's feedback:
 ## Step 9: Final Report
 
 Read `references/report-template.md` and present the report in that format.
+
+If a worktree was created in Step 1, remove it now:
+`git worktree remove --force "$WORKTREE"`.

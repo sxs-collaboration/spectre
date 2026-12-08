@@ -31,13 +31,14 @@ N. One line each, numbered.
 #### CI Pre-Check Warnings
 [Issues that CI will flag, or "None."]
 
-[If clang-tidy ran:]
+[If clang-tidy ran, or was requested and skipped:]
 #### clang-tidy
-[Findings or "No issues."]
+[Findings, "No issues.", or the reason it was skipped]
 
-[If coverage ran:]
+[If coverage ran, or was requested and skipped:]
 #### Code Coverage (changed lines)
-[Uncovered changed lines per file, or "All changed lines are covered by tests."]
+[Uncovered changed lines per file, "All changed lines are covered by tests.",
+or the reason it was skipped]
 [Files with no test target: "Coverage not checked: file1.cpp, file2.hpp (no test
 target found)"]
 ```
