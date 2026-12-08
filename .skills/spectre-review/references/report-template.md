@@ -8,6 +8,8 @@ Link to files and lines.
 
 **Reviewing**: [PR #N: title | local changes on branch `name`]
 **Files changed**: N (X C++, Y Python, Z CMake)
+**Math & tests review**: [ran (papers fetched: ...; not readable: ...) |
+skipped (no math or tests in the diff)]
 [If findings were verified in Step 8:]
 **Verification**: N findings checked, X confirmed, Y refuted, Z unverified
 
@@ -49,4 +51,5 @@ Add "(unverified)" after the description of each finding that Step 8 could
 not verify. Do not list refuted findings.
 
 If no issues at all: "No issues found. Checked style, patterns, bugs,
-formatting, and CI compliance."
+formatting, and CI compliance." If Agent C ran, add "math against the
+documentation, test quality," after "bugs,".

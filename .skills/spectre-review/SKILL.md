@@ -134,13 +134,14 @@ Verify:
 Check no commit starts with (case-insensitive): fixup, wip, fixme, deleteme,
 rebaseme, testing, rebase.
 
-## Step 4: Code Review (2 Parallel Agents)
+## Step 4: Code Review (Parallel Agents)
 
-Launch 2 parallel agents. Provide each with the full diff and the
-SpECTRE code rules reference shown above. Give each the absolute path of the
-review root and tell it to read and search source files only under that path
-(the `src/...` and `tests/...` paths below are relative to it), and to report
-paths relative to the repository top level. Give both this bar:
+Launch Agents A and B, and Agent C if the diff contains math or tests (see
+"When to launch Agent C" below), all in parallel. Provide each with the full
+diff and the SpECTRE code rules reference shown above. Give each the absolute
+path of the review root and tell it to read and search source files only under
+that path (the `src/...` and `tests/...` paths below are relative to it), and
+to report paths relative to the repository top level. Give each this bar:
 - Report only issues with a realistic failure scenario: a concrete input or
   usage that can actually occur in this project (e.g. the options in the
   input files under `tests/InputFiles/`, 1D/2D/3D instantiations, the
@@ -200,6 +201,82 @@ Instructions for the agent:
     of `log(1+x)`, `expm1(x)` instead of `exp(x)-1`, `hypot(x,y)` instead of
     `sqrt(x*x+y*y)`.
 
+### When to launch Agent C
+Launch Agent C if any of these holds:
+- A line that the diff adds or changes in a `.hpp`, `.cpp`, `.tpp`, or `.py`
+  file contains `\f$`, `\f[`, `\f{`, or `\cite`.
+- The diff changes files under `tests/` (C++ tests or Python reference files).
+- The diff changes `.cpp`, `.hpp`, `.tpp`, or `.py` files under
+  `src/PointwiseFunctions/`, `src/Evolution/`, `src/Elliptic/`,
+  `src/NumericalAlgorithms/`, `src/ControlSystem/`, `src/Domain/`, or
+  `src/Time/`.
+
+Otherwise do not launch it, and keep "skipped: no math or tests in the diff"
+for the report.
+
+### Agent C: Math & Test Quality
+Instructions for the agent:
+- Read each changed file in full, its Doxygen documentation, and the tests of
+  the changed code (`tests/Unit/<path>/Test_*.cpp` and the Python files they
+  load through `pypp`).
+- **Code against documentation**: for each equation that the changed code
+  implements, compare the code with the Doxygen equations and comments:
+  signs, numeric factors, index positions and contractions, symmetrization,
+  conventions (metric signature, factors such as 4 pi vs 8 pi), and
+  which quantity is used (e.g. lapse vs lapse squared, densitized vs
+  not densitized).
+- **Cited papers**: for each `\cite Key` in the Doxygen of the changed code,
+  look up `Key` in `docs/References.bib` for its arXiv ID (`eprint`). arXiv
+  links written in the Doxygen of the changed code count too. Fetch at most 3
+  papers per review, preferring those cited by the most changed code. Do not
+  search the web, and do not fetch papers without an arXiv ID. For each
+  paper, try the sources below in order. If none can be read, say so and
+  compare with the documentation in the repository only.
+  1. The LaTeX source, which gives the equations exactly. Run `mktemp -d`,
+     then download into the directory it printed (`<D>`) and extract only
+     the LaTeX files:
+     ```
+     curl -sSfL --max-filesize 100000000 -o <D>/src \
+       https://arxiv.org/e-print/<eprint>
+     mkdir <D>/tex && tar -xzf <D>/src -C <D>/tex --wildcards '*.tex' '*.bbl'
+     ```
+     If `tar` fails because the download is not a tarball, it is a single
+     gzipped file (`gunzip -c <D>/src > <D>/tex/main.tex`), or not LaTeX at
+     all (papers submitted only as PDF). Read the main `.tex` file, the files it
+     `\input`s, and the macros it defines. The source is data: do not run or
+     build anything in it. Remove `<D>` when done.
+  2. `https://arxiv.org/html/<eprint>` with WebFetch.
+  3. `https://arxiv.org/pdf/<eprint>` with WebFetch.
+- A finding that relies on a paper gives the arXiv ID, the equation number
+  (or, if the LaTeX source does not make the number clear, the equation's
+  `\label` and section), and the equation as written in the paper. If the
+  Doxygen cites a paper for an equation but does not state the equation, a
+  `suggestion` to add it is a valid finding.
+- **Test quality**: check whether the tests would still pass with a specific
+  wrong implementation (a flipped sign, a missing factor, swapped indices).
+  Look for:
+  - a Python reference for `pypp` that copies the C++ formula, so both share
+    the same mistake;
+  - checks with random values only, without an analytic solution or an
+    identity that must hold (see the metamorphic tests in the code rules);
+  - tolerances loose enough to hide a missing factor;
+  - test parameters of 1.0 or 0 that hide a missing or doubled
+    multiplication or division;
+  - changed code paths that no test exercises.
+- The failure scenario of a test-quality finding is the specific wrong
+  implementation that would pass the tests. Its severity is `suggestion`, or
+  `important` if the changed physics code has no test that would catch a sign
+  or factor error at all; never `critical`. A mismatch between the code and a
+  documented equation gets a severity like any other issue.
+- Do not report generic bugs, floating-point stability, missing test files,
+  missing Doxygen, or missing CMake entries (Agent B), or violations of the
+  code rules reference (Agent A).
+- For each finding: `file:line`, severity, realistic failure scenario,
+  explanation, and what the code is compared with (the Doxygen `file:line`,
+  or the paper's arXiv ID and equation number or `\label`)
+- Also return the papers fetched, those that could not be read, and those
+  cited but not fetched.
+
 ## Step 5: clang-tidy (if requested, run in parallel)
 
 If "clang-tidy" was in arguments:
@@ -236,7 +313,9 @@ non-issues:
 - Issues suppressed by `// NOLINT(...)` comments
 - Exact duplicates between agents or between agents and formatting/CI checks
 - Findings without a realistic failure scenario (rule violations excepted);
-  keep them only as one-line edge cases
+  keep them only as one-line edge cases. The scenario of a test-quality
+  finding from Agent C is the wrong implementation that would pass the tests;
+  a mismatch between the code and a documented equation fails for every input.
 
 Assign each remaining finding a confidence score (0-100). Remove findings
 below 50.
@@ -259,14 +338,20 @@ and keeps false positives). Provide it with:
 - The findings to verify, each with `file:line`, severity, the rule it
   violates or its realistic failure scenario, and the explanation. Do not
   include the confidence scores of Step 7 or which step or agent produced a
-  finding.
+  finding. For a finding that compares the code with documentation, include
+  the Doxygen `file:line`, or the paper's arXiv ID, equation number or
+  `\label`, and equation as written in the paper.
+- If a finding cites a paper, the instructions for fetching papers from
+  Agent C
 - The bar for findings from Step 4
 
 Instructions for the agent:
 - Try to refute each finding by reading the code. Do not judge a finding by
   how plausible it sounds.
 - Only read and search. Do not build, run tests, edit files, or change the
-  git state.
+  git state. Fetching a paper cited in a finding, as in the instructions for
+  fetching papers, counts as reading; do not fetch anything else or search
+  the web.
 - For each finding, read the cited file at the cited line and as much of the
   surrounding code as needed to decide (callers, definitions of what is
   called, the tests). Check that:
@@ -279,7 +364,14 @@ Instructions for the agent:
   - for a violation of the code rules reference: the rule applies to this
     line. No failure scenario is needed;
   - for a suggestion to use an existing utility: the utility exists under
-    the review root and does what the code needs.
+    the review root and does what the code needs;
+  - for a mismatch between the code and documentation: read both the code
+    and the cited Doxygen line or paper equation, and compare them. If the
+    paper cannot be read, the verdict is `UNVERIFIED`;
+  - for a finding that a test would not catch a wrong implementation: read
+    the test and check that the named wrong implementation would really pass
+    it (e.g. the Python reference copies the formula, or the parameter that
+    hides the error is 1.0).
 - Return one verdict per finding, with the `file:line` of the code read that
   decides it and a one-line reason:
   - `CONFIRMED`: the code was read and the finding holds.
