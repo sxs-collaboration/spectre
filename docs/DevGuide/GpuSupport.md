@@ -123,7 +123,31 @@ device-callable in one of these ways, in order of preference:
                                             (double), (double, DataVector)))
    \endcode
 2. If the template must be defined in a header (e.g. because it takes a
-   callable or is used with many types), we are still deciding the proper
-   structure. No matter the end decision, is still good practice to use
-   `ASSERT_DEVICE_CAPABLE` at the beginning of functions that template on type
-   (it at least provides a loud runtime assert that the type is device-capable).
+   callable or is used with many types), mark it
+   `SPECTRE_KOKKOS_DISABLE_EXEC_CHECK` and call `ASSERT_DEVICE_CAPABLE` at the
+   start of its body with the template parameters that can be host-only,
+   including the types of callables.
+   \code
+   SPECTRE_KOKKOS_DISABLE_EXEC_CHECK
+   template <typename DataType>
+   KOKKOS_FUNCTION Scalar<DataType> f(const Scalar<DataType>& x) {
+     ASSERT_DEVICE_CAPABLE(DataType);
+     ...
+   }
+   \endcode
+   On the device the assert aborts with the function signature if any of the
+   types isn't device-capable, so device code that calls a host-only
+   instantiation by mistake fails loudly at runtime. This can't be a
+   compile-time check, because nvcc also compiles the host-only instantiations
+   for the device. On the host and for device-capable types it costs nothing.
+   For a callable, such as a lambda, it only checks the captures (e.g. that a
+   lambda doesn't capture a `DataVector`), not whether the callable can be
+   called on the device.
+
+Don't disable the exec check of header templates that are only instantiated for
+device-capable types, so nvcc keeps checking their bodies. nvcc doesn't check
+the body of a function with a disabled exec check for any type, including the
+device-capable ones. Define `SPECTRE_KOKKOS_ENABLE_ALL_EXEC_CHECKS` (e.g.
+`-D CMAKE_CXX_FLAGS=-DSPECTRE_KOKKOS_ENABLE_ALL_EXEC_CHECKS`) to turn the
+disabled checks back on; searching the warnings for the device-capable
+instantiations (e.g. `DataType=double`) shows real bugs.
