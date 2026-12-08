@@ -142,6 +142,9 @@ check_cmakelists_for_extra_cxx_report() {
               && echo "$match should be removed from $file"
         done
     done
+    # The loop's status is that of the last test, which is false for a file
+    # that exists. Return success so that `bash -e` runs the remaining checks.
+    return 0
 }
 check_cmakelists_for_extra_cxx_test() {
     # This check relies on comparisons between different files, which makes
