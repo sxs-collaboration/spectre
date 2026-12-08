@@ -174,3 +174,178 @@ jobs:
           files: |
             CceExecutables-${{ matrix.asset }}.tar.xz
             SpectreExporter-${{ matrix.asset }}.tar.xz
+
+  deploy_python_wheels:
+    name: Build Python wheels (${{ matrix.asset }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+            asset: x86-64
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+            asset: arm64
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build Python wheels
+        uses: docker/build-push-action@v7
+        with:
+          push: false
+          context: .
+          file: "./containers/Dockerfile.release"
+          target: deploy_python_wheels
+          tags: sxs-collaboration/spectre:deploy_python_wheels
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          build-args: |
+            PARALLEL_MAKE_ARG=-j4
+      - name: Copy Python wheels from the container
+        run: |
+          docker run --name python-wheels \
+          sxs-collaboration/spectre:deploy_python_wheels
+          docker cp \
+          python-wheels:/sxscollaboration/spectre/build/wheelhouse ./
+      - name: Upload as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-wheels-${{ matrix.asset }}
+          if-no-files-found: error
+          path: wheelhouse/*.whl
+
+  # Build Python wheels for macOS (Apple silicon) like the Linux wheels in the
+  # `deploy_python_wheels` stage of `containers/Dockerfile.release`.
+  #
+  # - Use `delocate` instead of `auditwheel` to bundle the dependencies.
+  # - Minimum supported macOS version is the one set for the runner (`runs-on`
+  #   below). Homebrew libraries are installed for this version, and we target
+  #   this version explicitly in the build.
+  # - Strip local symbols (`-Wl,-x`) to reduce the size of the wheels, like
+  #   `auditwheel repair --strip` on Linux.
+  deploy_python_wheels_macos:
+    name: Build Python wheels (macos-arm64)
+    runs-on: macos-15
+    env:
+      PYTHON_VERSIONS: |
+        3.10
+        3.11
+        3.12
+        3.13
+        3.14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSIONS }}
+      - name: Install dependencies
+        run: |
+          brew install boost gsl hdf5 yaml-cpp
+          pip3 install wheel delocate
+      # See the `unit_tests_macos` job in `Tests.yaml`
+      - name: Install Charm++
+        run: |
+          git clone --branch v8.0.0 --depth 1 \
+            https://github.com/UIUC-PPL/charm
+          cd charm
+          CHARM_CONFIG="multicore-darwin-arm8"
+          ./build charm++ $CHARM_CONFIG \
+            --with-production -j --build-shared --disable-tls \
+            -DCMK_NO_ISO_MALLOC=1
+          echo "CHARM_ROOT=$PWD/$CHARM_CONFIG" >> $GITHUB_ENV
+      - name: Build Python wheels
+        run: |
+          mkdir build && cd build
+          MACOS_VERSION=$(sw_vers -productVersion | cut -d. -f1).0
+          for PY_VERSION in ${PYTHON_VERSIONS}; do
+            PYTHON=$(which python${PY_VERSION})
+            PY_TAG=cp${PY_VERSION/./}
+            ${PYTHON} -m pip install pybind11
+            cmake \
+              -U "*Python*" -U "*pybind11*" -U "PYBIND11*" \
+              -D Python_EXECUTABLE=${PYTHON} \
+              -D CMAKE_BUILD_TYPE=Release \
+              -D DEBUG_SYMBOLS=OFF \
+              -D BUILD_TESTING=OFF \
+              -D BOOTSTRAP_PY_DEPS=OFF \
+              -D BOOTSTRAP_PY_DEV_DEPS=OFF \
+              -D MEMORY_ALLOCATOR=SYSTEM \
+              -D BUILD_SHARED_LIBS=ON \
+              -D CHARM_ROOT=${CHARM_ROOT} \
+              -D SPECTRE_FETCH_MISSING_DEPS=ON \
+              -D USE_GIT_HOOKS=OFF \
+              -D OVERRIDE_ARCH=armv8.4-a \
+              -D BUILD_DOCS=OFF \
+              -D USE_CCACHE=OFF \
+              -D CMAKE_Fortran_COMPILER=gfortran-14 \
+              -D BLA_VENDOR=Apple \
+              -D CMAKE_OSX_SYSROOT=macosx \
+              -D CMAKE_OSX_DEPLOYMENT_TARGET=${MACOS_VERSION} \
+              -D CMAKE_SHARED_LINKER_FLAGS=-Wl,-x \
+              -D CMAKE_MODULE_LINKER_FLAGS=-Wl,-x \
+              ..
+            make -j$(sysctl -n hw.ncpu) cli
+            ${PYTHON} -m pip wheel --no-deps -w dist bin/python
+            wheel tags --remove --python-tag ${PY_TAG} --abi-tag ${PY_TAG} \
+              --platform-tag macosx_${MACOS_VERSION/./_}_arm64 dist/*.whl
+            delocate-wheel -w wheelhouse dist/*.whl
+            rm -r dist
+          done
+      - name: Upload as workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-wheels-macos-arm64
+          if-no-files-found: error
+          path: build/wheelhouse/*.whl
+
+  # Test the wheels and upload them to the release.
+  #
+  # - Test on runners without any dependencies installed to check that the
+  #   wheels are self-contained.
+  test_and_upload_python_wheels:
+    name: Test and upload Python wheels (${{ matrix.runner }})
+    needs: [deploy_python_wheels, deploy_python_wheels_macos]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            asset: x86-64
+          - runner: ubuntu-26.04-arm
+            asset: arm64
+          - runner: macos-26
+            asset: macos-arm64
+    env:
+      RELEASE_TAG_NAME: ${{ inputs.tag_name || github.event.release.tag_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Download wheels
+        uses: actions/download-artifact@v8
+        with:
+          name: python-wheels-${{ matrix.asset }}
+          path: wheelhouse
+      - name: Test Python wheel
+        run: |
+          python3 -m venv venv && . venv/bin/activate
+          pip install ./wheelhouse/spectre-*-cp312-*.whl
+          spectre interpolate-to-points \
+          ./tests/Unit/Visualization/Python/VolTestData0.h5 \
+          -d element_data --step 0 -y Psi -p 0,0,0 | tee result.txt
+          grep -- -0.0705980 result.txt
+      - name: Upload to release
+        if: env.RELEASE_TAG_NAME != ''
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG_NAME }}
+          fail_on_unmatched_files: true
+          files: wheelhouse/*.whl
