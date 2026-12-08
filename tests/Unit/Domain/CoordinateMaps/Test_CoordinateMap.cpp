@@ -6,15 +6,20 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <pup.h>
 #include <random>
 #include <string>
+#include <tuple>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "DataStructures/DataVector.hpp"
+#include "DataStructures/Tensor/EagerMath/DeterminantAndInverse.hpp"
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Domain/CoordinateMaps/Affine.hpp"
 #include "Domain/CoordinateMaps/BulgedCube.hpp"
@@ -41,6 +46,8 @@
 #include "Domain/Structure/OrientationMap.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/Domain/CoordinateMaps/TestMapHelpers.hpp"
+#include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/Literals.hpp"
 #include "Utilities/MakeArray.hpp"
@@ -1711,6 +1718,596 @@ void test_coords_frame_velocity_jacobians() {
               functions_of_time)) == expected_velocity);
   }
 }
+
+// A map with dense Jacobians and Hessians to test the composition of the
+// analytic Hessians:
+//
+//   xbar^i = x^i + f sin(K^i_j x^j)
+//
+// The amplitude f is the first component of a function of time if
+// `TimeDependent` is `true`, and a constant otherwise. The time-space Hessian
+// can be disabled to test that it is only requested when it is needed.
+template <bool TimeDependent, bool HasTimeSpaceHessian = true>
+class SineMap {
+ public:
+  static constexpr size_t dim = 3;
+  static constexpr bool supports_autodiff{false};
+
+  SineMap() = default;
+  SineMap(std::string function_of_time_name, const double amplitude,
+          const std::array<std::array<double, 3>, 3>& wave_vectors)
+      : function_of_time_names_({std::move(function_of_time_name)}),
+        amplitude_(amplitude),
+        wave_vectors_(wave_vectors) {}
+
+  template <typename T>
+  std::array<T, 3> operator()(const std::array<T, 3>& source_coords,
+                              const double time,
+                              const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return map(source_coords, amplitudes(time, functions_of_time)[0], 1.0);
+  }
+  template <typename T>
+  std::array<T, 3> frame_velocity(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return map(source_coords, amplitudes(time, functions_of_time)[1], 0.0);
+  }
+  template <typename T>
+  std::array<T, 3> hessian_time_time(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return map(source_coords, amplitudes(time, functions_of_time)[2], 0.0);
+  }
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> jacobian(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return jacobian(source_coords, amplitudes(time, functions_of_time)[0], 1.0);
+  }
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> hessian_time_space(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires(TimeDependent and HasTimeSpaceHessian)
+  {
+    return jacobian(source_coords, amplitudes(time, functions_of_time)[1], 0.0);
+  }
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> inv_jacobian(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return determinant_and_inverse(
+               jacobian(source_coords, time, functions_of_time))
+        .second;
+  }
+  template <typename T>
+  tnsr::Ijj<T, 3, Frame::NoFrame> hessian_space_space(
+      const std::array<T, 3>& source_coords, const double time,
+      const FunctionsOfTimeMap& functions_of_time) const
+    requires TimeDependent
+  {
+    return hessian_space_space(source_coords,
+                               amplitudes(time, functions_of_time)[0]);
+  }
+  [[noreturn]] std::optional<std::array<double, 3>> inverse(
+      const std::array<double, 3>& /*target_coords*/, const double /*time*/,
+      const FunctionsOfTimeMap& /*functions_of_time*/) const
+    requires TimeDependent
+  {
+    ERROR("The inverse of the SineMap is not implemented.");
+  }
+  const std::unordered_set<std::string>& function_of_time_names() const
+    requires TimeDependent
+  {
+    return function_of_time_names_;
+  }
+
+  template <typename T>
+  std::array<T, 3> operator()(const std::array<T, 3>& source_coords) const
+    requires(not TimeDependent)
+  {
+    return map(source_coords, amplitude_, 1.0);
+  }
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> jacobian(
+      const std::array<T, 3>& source_coords) const
+    requires(not TimeDependent)
+  {
+    return jacobian(source_coords, amplitude_, 1.0);
+  }
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> inv_jacobian(
+      const std::array<T, 3>& source_coords) const
+    requires(not TimeDependent)
+  {
+    return determinant_and_inverse(jacobian(source_coords)).second;
+  }
+  template <typename T>
+  tnsr::Ijj<T, 3, Frame::NoFrame> hessian_space_space(
+      const std::array<T, 3>& source_coords) const
+    requires(not TimeDependent)
+  {
+    return hessian_space_space(source_coords, amplitude_);
+  }
+  [[noreturn]] std::optional<std::array<double, 3>> inverse(
+      const std::array<double, 3>& /*target_coords*/) const
+    requires(not TimeDependent)
+  {
+    ERROR("The inverse of the SineMap is not implemented.");
+  }
+
+  // NOLINTNEXTLINE(google-runtime-references)
+  void pup(PUP::er& p) {
+    p | function_of_time_names_;
+    p | amplitude_;
+    p | wave_vectors_;
+  }
+
+  bool is_identity() const {
+    return wave_vectors_ == decltype(wave_vectors_){};
+  }
+
+  friend bool operator==(const SineMap& lhs, const SineMap& rhs) = default;
+
+ private:
+  // The amplitude and its first two time derivatives
+  std::array<double, 3> amplitudes(
+      const double time, const FunctionsOfTimeMap& functions_of_time) const {
+    const auto func_and_2_derivs =
+        functions_of_time.at(*function_of_time_names_.begin())
+            ->func_and_2_derivs(time);
+    return {{func_and_2_derivs[0][0], func_and_2_derivs[1][0],
+             func_and_2_derivs[2][0]}};
+  }
+
+  // K^i_j x^j
+  template <typename T>
+  std::array<T, 3> phases(const std::array<T, 3>& source_coords) const {
+    std::array<T, 3> result{};
+    for (size_t i = 0; i < 3; ++i) {
+      gsl::at(result, i) =
+          gsl::at(gsl::at(wave_vectors_, i), 0) * source_coords[0] +
+          gsl::at(gsl::at(wave_vectors_, i), 1) * source_coords[1] +
+          gsl::at(gsl::at(wave_vectors_, i), 2) * source_coords[2];
+    }
+    return result;
+  }
+
+  // The map and its time derivatives are
+  //   identity_coef * x^i + amplitude * sin(K^i_j x^j)
+  // with the amplitude and its time derivatives, respectively.
+  template <typename T>
+  std::array<T, 3> map(const std::array<T, 3>& source_coords,
+                       const double amplitude,
+                       const double identity_coef) const {
+    std::array<T, 3> result = phases(source_coords);
+    for (size_t i = 0; i < 3; ++i) {
+      gsl::at(result, i) = identity_coef * gsl::at(source_coords, i) +
+                           amplitude * sin(gsl::at(result, i));
+    }
+    return result;
+  }
+
+  // The Jacobian and its time derivative are
+  //   identity_coef * delta^i_j + amplitude * K^i_j cos(K^i_k x^k)
+  template <typename T>
+  tnsr::Ij<T, 3, Frame::NoFrame> jacobian(const std::array<T, 3>& source_coords,
+                                          const double amplitude,
+                                          const double identity_coef) const {
+    const std::array<T, 3> phase = phases(source_coords);
+    tnsr::Ij<T, 3, Frame::NoFrame> result{};
+    for (size_t i = 0; i < 3; ++i) {
+      for (size_t j = 0; j < 3; ++j) {
+        result.get(i, j) = amplitude * gsl::at(gsl::at(wave_vectors_, i), j) *
+                           cos(gsl::at(phase, i));
+      }
+      result.get(i, i) += identity_coef;
+    }
+    return result;
+  }
+
+  // The space-space Hessian is -amplitude * K^i_j K^i_k sin(K^i_m x^m)
+  template <typename T>
+  tnsr::Ijj<T, 3, Frame::NoFrame> hessian_space_space(
+      const std::array<T, 3>& source_coords, const double amplitude) const {
+    const std::array<T, 3> phase = phases(source_coords);
+    tnsr::Ijj<T, 3, Frame::NoFrame> result{};
+    for (size_t i = 0; i < 3; ++i) {
+      for (size_t j = 0; j < 3; ++j) {
+        for (size_t k = j; k < 3; ++k) {
+          result.get(i, j, k) =
+              -amplitude * gsl::at(gsl::at(wave_vectors_, i), j) *
+              gsl::at(gsl::at(wave_vectors_, i), k) * sin(gsl::at(phase, i));
+        }
+      }
+    }
+    return result;
+  }
+
+  std::unordered_set<std::string> function_of_time_names_{};
+  double amplitude_{};
+  std::array<std::array<double, 3>, 3> wave_vectors_{};
+};
+
+class SineMapWithCombinedCall : public SineMap<true> {
+ public:
+  using SineMap::SineMap;
+
+  void coords_frame_velocity_jacobian(
+      const gsl::not_null<std::array<DataVector, 3>*> point,
+      const gsl::not_null<std::array<DataVector, 3>*> velocity,
+      const gsl::not_null<tnsr::Ij<DataVector, 3, Frame::NoFrame>*> jac,
+      const double time, const FunctionsOfTimeMap& functions_of_time) const {
+    *velocity = frame_velocity(*point, time, functions_of_time);
+    *jac = jacobian(*point, time, functions_of_time);
+    *point = (*this)(*point, time, functions_of_time);
+  }
+};
+
+// Checks the time-space and time-time Hessians of a composition of maps
+// against sixth-order finite differences of the Jacobian and frame velocity
+// of the composition.
+template <typename SourceFrame, typename TargetFrame>
+void check_time_hessians(
+    const CoordinateMapBase<SourceFrame, TargetFrame, 3>& map,
+    const std::array<DataVector, 3>& source_points, const double time,
+    const FunctionsOfTimeMap& functions_of_time) {
+  const Approx custom_approx = Approx::custom().epsilon(1.e-9).scale(1.0);
+  const double delta = 1.e-4;
+  const auto hessian_time_space =
+      map.hessian_time_space(tnsr::I<DataVector, 3, SourceFrame>{source_points},
+                             time, functions_of_time);
+  const auto hessian_time_time =
+      map.hessian_time_time(tnsr::I<DataVector, 3, SourceFrame>{source_points},
+                            time, functions_of_time);
+  for (size_t s = 0; s < source_points[0].size(); ++s) {
+    const std::array<double, 3> source_point{
+        {source_points[0][s], source_points[1][s], source_points[2][s]}};
+    CAPTURE(source_point);
+
+    // Returns the Jacobian followed by the frame velocity
+    const auto jacobian_and_velocity =
+        [&map, &source_point,
+         &functions_of_time](const std::array<double, 1>& time_point) {
+          const auto coords_velocity_jacobians =
+              map.coords_frame_velocity_jacobians(
+                  tnsr::I<double, 3, SourceFrame>{source_point}, time_point[0],
+                  functions_of_time);
+          std::array<double, 12> result{};
+          for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+              gsl::at(result, 3 * i + j) =
+                  std::get<2>(coords_velocity_jacobians).get(i, j);
+            }
+            gsl::at(result, 9 + i) =
+                std::get<3>(coords_velocity_jacobians).get(i);
+          }
+          return result;
+        };
+    const auto dt_jacobian_and_velocity = numerical_derivative(
+        jacobian_and_velocity, std::array<double, 1>{{time}}, 0, delta);
+    for (size_t i = 0; i < 3; ++i) {
+      for (size_t j = 0; j < 3; ++j) {
+        INFO("Time derivative of Jacobian. i: " << i << " j: " << j);
+        CHECK(hessian_time_space.get(i, j)[s] ==
+              custom_approx(gsl::at(dt_jacobian_and_velocity, 3 * i + j)));
+      }
+      INFO("Time derivative of frame velocity. i: " << i);
+      CHECK(hessian_time_time.get(i)[s] ==
+            custom_approx(gsl::at(dt_jacobian_and_velocity, 9 + i)));
+    }
+
+    const auto velocity = [&map, time, &functions_of_time](
+                              const std::array<double, 3>& point) {
+      const auto frame_velocity =
+          std::get<3>(map.coords_frame_velocity_jacobians(
+              tnsr::I<double, 3, SourceFrame>{point}, time, functions_of_time));
+      return std::array<double, 3>{{get<0>(frame_velocity),
+                                    get<1>(frame_velocity),
+                                    get<2>(frame_velocity)}};
+    };
+    for (size_t j = 0; j < 3; ++j) {
+      const auto deriv_velocity =
+          numerical_derivative(velocity, source_point, j, delta);
+      for (size_t i = 0; i < 3; ++i) {
+        INFO("Spatial derivative of frame velocity. i: " << i << " j: " << j);
+        CHECK(hessian_time_space.get(i, j)[s] ==
+              custom_approx(gsl::at(deriv_velocity, i)));
+      }
+    }
+  }
+}
+
+// Checks the space-space Hessian of a composition of maps against sixth-order
+// finite differences of the Jacobian of the composition. All components of
+// the derivative of the Jacobian are checked, also the ones that are related
+// by the symmetry of the Hessian.
+template <typename SourceFrame, typename TargetFrame>
+void check_hessian_space_space(
+    const CoordinateMapBase<SourceFrame, TargetFrame, 3>& map,
+    const std::array<DataVector, 3>& source_points, const double time,
+    const FunctionsOfTimeMap& functions_of_time) {
+  const Approx custom_approx = Approx::custom().epsilon(1.e-9).scale(1.0);
+  const double delta = 1.e-4;
+  const auto hessian = map.hessian_space_space(
+      tnsr::I<DataVector, 3, SourceFrame>{source_points}, time,
+      functions_of_time);
+  for (size_t s = 0; s < source_points[0].size(); ++s) {
+    const std::array<double, 3> source_point{
+        {source_points[0][s], source_points[1][s], source_points[2][s]}};
+    CAPTURE(source_point);
+    const auto jacobian =
+        [&map, time, &functions_of_time](const std::array<double, 3>& point) {
+          const auto jacobian_at_point = map.jacobian(
+              tnsr::I<double, 3, SourceFrame>{point}, time, functions_of_time);
+          std::array<double, 9> result{};
+          for (size_t i = 0; i < 3; ++i) {
+            for (size_t j = 0; j < 3; ++j) {
+              gsl::at(result, 3 * i + j) = jacobian_at_point.get(i, j);
+            }
+          }
+          return result;
+        };
+    for (size_t k = 0; k < 3; ++k) {
+      const auto deriv_jacobian =
+          numerical_derivative(jacobian, source_point, k, delta);
+      for (size_t i = 0; i < 3; ++i) {
+        for (size_t j = 0; j < 3; ++j) {
+          INFO("Spatial derivative of Jacobian. i: " << i << " j: " << j
+                                                     << " k: " << k);
+          CHECK(hessian.get(i, j, k)[s] ==
+                custom_approx(gsl::at(deriv_jacobian, 3 * i + j)));
+        }
+      }
+    }
+  }
+}
+
+void test_hessians() {
+  INFO("Analytic Hessians");
+  using Polynomial = domain::FunctionsOfTime::PiecewisePolynomial<2>;
+  using Identity = CoordinateMaps::Identity<3>;
+  using Affine = CoordinateMaps::Affine;
+  using Affine3d = CoordinateMaps::ProductOf3Maps<Affine, Affine, Affine>;
+
+  const double initial_time = 0.0;
+  const double time = 1.3;
+  FunctionsOfTimeMap functions_of_time{};
+  functions_of_time["SineA"] = std::make_unique<Polynomial>(
+      initial_time, std::array<DataVector, 3>{{{0.2}, {0.07}, {-0.03}}},
+      std::numeric_limits<double>::infinity());
+  functions_of_time["SineB"] = std::make_unique<Polynomial>(
+      initial_time, std::array<DataVector, 3>{{{-0.15}, {0.05}, {0.04}}},
+      std::numeric_limits<double>::infinity());
+  functions_of_time["SineC"] = std::make_unique<Polynomial>(
+      initial_time, std::array<DataVector, 3>{{{0.1}, {-0.06}, {0.02}}},
+      std::numeric_limits<double>::infinity());
+  functions_of_time["Rotation"] = std::make_unique<Polynomial>(
+      initial_time, std::array<DataVector, 3>{{{0.0}, {0.1}, {0.0}}},
+      std::numeric_limits<double>::infinity());
+
+  // The sine maps have dense Jacobians and Hessians, so all terms of the
+  // composition contribute
+  const std::array<std::array<double, 3>, 3> wave_vectors_a{
+      {{{0.9, -0.4, 0.3}}, {{0.2, 0.7, -0.5}}, {{-0.6, 0.3, 0.8}}}};
+  const SineMap<true> sine_a{"SineA", 0.0, wave_vectors_a};
+  const SineMapWithCombinedCall sine_b{
+      "SineB",
+      0.0,
+      {{{{-0.5, 0.6, 0.4}}, {{0.7, 0.3, 0.2}}, {{0.1, -0.8, 0.5}}}}};
+  const SineMap<true> sine_c{
+      "SineC",
+      0.0,
+      {{{{0.3, 0.8, -0.2}}, {{-0.6, 0.1, 0.7}}, {{0.5, -0.4, 0.6}}}}};
+  const SineMap<false> time_independent_sine{
+      "", 0.25, {{{{0.4, 0.5, -0.7}}, {{-0.3, 0.6, 0.4}}, {{0.8, 0.2, 0.3}}}}};
+  const Affine3d affine{Affine{-1.0, 1.0, -0.5, 1.0},
+                        Affine{-1.0, 1.0, 0.2, 1.2},
+                        Affine{-1.0, 1.0, -1.0, -0.3}};
+
+  MAKE_GENERATOR(generator);
+  std::uniform_real_distribution<> dist(-1.0, 1.0);
+  const auto source_points = make_with_random_values<std::array<DataVector, 3>>(
+      make_not_null(&generator), make_not_null(&dist), DataVector{5});
+
+  {
+    INFO("Hessians of the test map");
+    const std::array<double, 3> source_point{
+        {source_points[0][0], source_points[1][0], source_points[2][0]}};
+    test_hessian_time_space(sine_a, source_point, time, functions_of_time);
+    test_hessian_time_time(sine_a, source_point, time, functions_of_time);
+    test_hessian_space_space(sine_a, source_point, time, functions_of_time);
+    test_hessian_time_space(sine_a, source_points, time, functions_of_time);
+    test_hessian_time_time(sine_a, source_points, time, functions_of_time);
+    test_hessian_space_space(sine_a, source_points, time, functions_of_time);
+  }
+  {
+    INFO("Single time-dependent map");
+    check_time_hessians(
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a),
+        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Two time-dependent maps");
+    check_time_hessians(
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a, sine_b),
+        source_points, time, functions_of_time);
+    check_time_hessians(
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_c, sine_a),
+        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Three time-dependent maps");
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            sine_a, sine_c, sine_b),
+                        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Time-independent map before time-dependent maps");
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            affine, sine_a, sine_c),
+                        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Time-independent map after time-dependent maps");
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            sine_a, time_independent_sine),
+                        source_points, time, functions_of_time);
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            time_independent_sine, sine_a,
+                            time_independent_sine, sine_b, sine_c),
+                        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Identity maps");
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            Identity{}, sine_a, Identity{}, sine_c, Identity{}),
+                        source_points, time, functions_of_time);
+    // A map with zero wave vectors is the identity for all times. Neither
+    // its mixed Hessian nor the following affine map's spatial Hessian is
+    // needed.
+    const SineMap<true, false> identity_sine{"SineA", 0.0, {}};
+    check_time_hessians(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+                            identity_sine, affine),
+                        source_points, time, functions_of_time);
+  }
+  {
+    INFO("Time-independent maps");
+    const auto map = make_coordinate_map<Frame::Grid, Frame::Inertial>(
+        affine, time_independent_sine, Identity{});
+    check_time_hessians(map, source_points, time, functions_of_time);
+    const auto hessian_time_space = map.hessian_time_space(
+        tnsr::I<DataVector, 3, Frame::Grid>{source_points});
+    for (const auto& component : hessian_time_space) {
+      CHECK(component == DataVector(5, 0.0));
+    }
+    const auto hessian_time_time = map.hessian_time_time(
+        tnsr::I<DataVector, 3, Frame::Grid>{source_points});
+    for (const auto& component : hessian_time_time) {
+      CHECK(component == DataVector(5, 0.0));
+    }
+  }
+  {
+    INFO("Time-time Hessian without time-space Hessian of first moving map");
+    // The time-time Hessian of the composition only needs the time-space
+    // Hessian of a map if a map that is applied before it is time dependent
+    const tnsr::I<DataVector, 3, Frame::Grid> points{source_points};
+    const SineMap<true, false> sine_a_without_time_space{"SineA", 0.0,
+                                                         wave_vectors_a};
+    const auto check = [&points, &time, &functions_of_time](
+                           const auto& map_without_time_space,
+                           const auto& map_with_time_space) {
+      CHECK_ITERABLE_APPROX(map_without_time_space.hessian_time_time(
+                                points, time, functions_of_time),
+                            map_with_time_space.hessian_time_time(
+                                points, time, functions_of_time));
+      CHECK_THROWS_WITH(
+          map_without_time_space.hessian_time_space(points, time,
+                                                    functions_of_time),
+          Catch::Matchers::ContainsSubstring(
+              "The time-space Hessian is not implemented for the coordinate "
+              "map"));
+    };
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+              sine_a_without_time_space),
+          make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a));
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+              affine, sine_a_without_time_space, time_independent_sine, sine_b),
+          make_coordinate_map<Frame::Grid, Frame::Inertial>(
+              affine, sine_a, time_independent_sine, sine_b));
+    // It is needed if the map is applied after a time-dependent map
+    CHECK_THROWS_WITH(
+        (make_coordinate_map<Frame::Grid, Frame::Inertial>(
+             sine_b, sine_a_without_time_space)
+             .hessian_time_time(points, time, functions_of_time)),
+        Catch::Matchers::ContainsSubstring(
+            "The time-space Hessian is not implemented for the coordinate "
+            "map"));
+  }
+  {
+    INFO("Maps without Hessians");
+    const tnsr::I<DataVector, 3, Frame::Grid> points{source_points};
+    // A time-dependent map that has no analytic Hessians
+    const auto rotation = make_coordinate_map<Frame::Grid, Frame::Inertial>(
+        CoordinateMaps::TimeDependent::Rotation<3>{"Rotation"});
+    CHECK_THROWS_WITH(
+        rotation.hessian_time_space(points, time, functions_of_time),
+        Catch::Matchers::ContainsSubstring(
+            "The time-space Hessian is not implemented for the coordinate "
+            "map") and
+            Catch::Matchers::ContainsSubstring("Rotation"));
+    CHECK_THROWS_WITH(
+        rotation.hessian_time_time(points, time, functions_of_time),
+        Catch::Matchers::ContainsSubstring(
+            "The time-time Hessian is not implemented for the coordinate "
+            "map"));
+    // A time-independent map that is applied after a time-dependent map needs
+    // a space-space Hessian
+    const auto sine_then_affine =
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a, affine);
+    CHECK_THROWS_WITH(
+        sine_then_affine.hessian_time_space(points, time, functions_of_time),
+        Catch::Matchers::ContainsSubstring(
+            "The space-space Hessian is not implemented for the coordinate "
+            "map") and
+            Catch::Matchers::ContainsSubstring("ProductOf3Maps"));
+  }
+  {
+    INFO("Space-space Hessian");
+    const auto check = [&source_points, &time,
+                        &functions_of_time](const auto& map) {
+      check_hessian_space_space(map, source_points, time, functions_of_time);
+    };
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a));
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a, sine_b));
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(sine_a, sine_c,
+                                                            sine_b));
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+        time_independent_sine, sine_a, time_independent_sine, sine_b, sine_c));
+    check(make_coordinate_map<Frame::Grid, Frame::Inertial>(
+        Identity{}, sine_a, Identity{}, sine_c, Identity{}));
+    // Unlike the time Hessians, the space-space Hessian of time-independent
+    // maps does not vanish
+    check_hessian_space_space(
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(
+            time_independent_sine, Identity{}, time_independent_sine),
+        source_points, std::numeric_limits<double>::signaling_NaN(), {});
+
+    const tnsr::I<DataVector, 3, Frame::Grid> points{source_points};
+    const SineMap<true> identity_sine{"SineA", 0.0, {}};
+    const auto hessian_of_identity =
+        make_coordinate_map<Frame::Grid, Frame::Inertial>(Identity{},
+                                                          identity_sine)
+            .hessian_space_space(points, time, functions_of_time);
+    for (const auto& component : hessian_of_identity) {
+      CHECK(component == DataVector(5, 0.0));
+    }
+
+    // All maps that are not the identity need a space-space Hessian, also if
+    // none of the maps is time dependent
+    for (const auto& map_without_hessian :
+         {make_coordinate_map_base<Frame::Grid, Frame::Inertial>(affine),
+          make_coordinate_map_base<Frame::Grid, Frame::Inertial>(
+              time_independent_sine, affine)}) {
+      CHECK_THROWS_WITH(
+          map_without_hessian->hessian_space_space(points),
+          Catch::Matchers::ContainsSubstring(
+              "The space-space Hessian is not implemented for the coordinate "
+              "map") and
+              Catch::Matchers::ContainsSubstring("ProductOf3Maps"));
+    }
+  }
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.Domain.CoordinateMap", "[Domain][Unit]") {
@@ -1728,6 +2325,7 @@ SPECTRE_TEST_CASE("Unit.Domain.CoordinateMap", "[Domain][Unit]") {
   test_push_back();
   test_jacobian_is_time_dependent();
   test_coords_frame_velocity_jacobians();
+  test_hessians();
   static_assert(CoordinateMap_detail::has_combined_coords_frame_velocity_jacs_v<
                 3, domain::CoordinateMaps::TimeDependent::Shape>);
   static_assert(

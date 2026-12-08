@@ -30,6 +30,7 @@
 #include "Domain/Structure/OrientationMap.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/Domain/DomainTestHelpers.hpp"
+#include "Utilities/Gsl.hpp"
 #include "Utilities/Numeric.hpp"
 #include "Utilities/Serialization/Serialize.hpp"
 #include "Utilities/StdArrayHelpers.hpp"
@@ -388,6 +389,236 @@ void test_frame_velocity(
   CHECK_ITERABLE_CUSTOM_APPROX(frame_velocity, numerical_frame_velocity,
                                local_approx);
 }
+
+/// @{
+/*!
+ * \ingroup TestingFrameworkGroup
+ * \brief Given a time-dependent Map `map`, checks that its analytic time-space
+ * Hessian \f$\partial_t \partial_j x^i\f$ matches both a sixth-order finite
+ * difference approximation of the time derivative of the Jacobian and of the
+ * spatial derivative of the frame velocity.
+ *
+ * The finite-difference stencil extends `3e-4` in each direction, so the
+ * `test_point` and `time` must be at least that far away from any
+ * non-smoothness of the map.
+ */
+template <typename Map>
+void test_hessian_time_space(
+    const Map& map, const std::array<double, Map::dim>& test_point,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  INFO("Test time-space Hessian");
+  CAPTURE(test_point);
+  CAPTURE(time);
+  const double dt = 1e-4;
+  const double dx = 1e-4;
+  const auto hessian =
+      map.hessian_time_space(test_point, time, functions_of_time);
+
+  const auto compute_jacobian = [&map, &test_point, &functions_of_time](
+                                    const std::array<double, 1>& time_point) {
+    const auto jacobian =
+        map.jacobian(test_point, time_point[0], functions_of_time);
+    std::array<double, Map::dim * Map::dim> result{};
+    for (size_t i = 0; i < Map::dim; ++i) {
+      for (size_t j = 0; j < Map::dim; ++j) {
+        gsl::at(result, i * Map::dim + j) = jacobian.get(i, j);
+      }
+    }
+    return result;
+  };
+  const auto numerical_dt_jacobian = numerical_derivative(
+      compute_jacobian, std::array<double, 1>{{time}}, 0, dt);
+  for (size_t i = 0; i < Map::dim; ++i) {
+    for (size_t j = 0; j < Map::dim; ++j) {
+      INFO("Time derivative of Jacobian. i: " << i << " j: " << j);
+      CHECK(hessian.get(i, j) ==
+            local_approx(gsl::at(numerical_dt_jacobian, i * Map::dim + j)));
+    }
+  }
+
+  const auto compute_frame_velocity =
+      [&map, time,
+       &functions_of_time](const std::array<double, Map::dim>& point) {
+        return map.frame_velocity(point, time, functions_of_time);
+      };
+  for (size_t j = 0; j < Map::dim; ++j) {
+    const auto numerical_deriv_frame_velocity =
+        numerical_derivative(compute_frame_velocity, test_point, j, dx);
+    for (size_t i = 0; i < Map::dim; ++i) {
+      INFO("Spatial derivative of frame velocity. i: " << i << " j: " << j);
+      CHECK(hessian.get(i, j) ==
+            local_approx(gsl::at(numerical_deriv_frame_velocity, i)));
+    }
+  }
+}
+
+template <typename Map>
+void test_hessian_time_space(
+    const Map& map, const std::array<DataVector, Map::dim>& test_points,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  const auto hessian =
+      map.hessian_time_space(test_points, time, functions_of_time);
+  for (size_t s = 0; s < test_points[0].size(); ++s) {
+    std::array<double, Map::dim> test_point{};
+    for (size_t d = 0; d < Map::dim; ++d) {
+      gsl::at(test_point, d) = gsl::at(test_points, d)[s];
+    }
+    test_hessian_time_space(map, test_point, time, functions_of_time,
+                            local_approx);
+    INFO("Test time-space Hessian of DataVectors");
+    CAPTURE(test_point);
+    const auto hessian_at_point =
+        map.hessian_time_space(test_point, time, functions_of_time);
+    for (size_t i = 0; i < Map::dim; ++i) {
+      for (size_t j = 0; j < Map::dim; ++j) {
+        INFO("i: " << i << " j: " << j);
+        CHECK(hessian.get(i, j)[s] == approx(hessian_at_point.get(i, j)));
+      }
+    }
+  }
+}
+/// @}
+
+/// @{
+/*!
+ * \ingroup TestingFrameworkGroup
+ * \brief Given a time-dependent Map `map`, checks that its analytic time-time
+ * Hessian \f$\partial_t^2 x^i\f$ matches a sixth-order finite difference
+ * approximation of the time derivative of the frame velocity.
+ *
+ * The finite-difference stencil extends `3e-4` in time, so the `time` must be
+ * at least that far away from any non-smoothness of the functions of time.
+ */
+template <typename Map>
+void test_hessian_time_time(
+    const Map& map, const std::array<double, Map::dim>& test_point,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  INFO("Test time-time Hessian");
+  CAPTURE(test_point);
+  CAPTURE(time);
+  const double dt = 1e-4;
+  const auto hessian =
+      map.hessian_time_time(test_point, time, functions_of_time);
+  const auto compute_frame_velocity =
+      [&map, &test_point,
+       &functions_of_time](const std::array<double, 1>& time_point) {
+        return map.frame_velocity(test_point, time_point[0], functions_of_time);
+      };
+  const auto numerical_dt_frame_velocity = numerical_derivative(
+      compute_frame_velocity, std::array<double, 1>{{time}}, 0, dt);
+  CHECK_ITERABLE_CUSTOM_APPROX(hessian, numerical_dt_frame_velocity,
+                               local_approx);
+}
+
+template <typename Map>
+void test_hessian_time_time(
+    const Map& map, const std::array<DataVector, Map::dim>& test_points,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  const auto hessian =
+      map.hessian_time_time(test_points, time, functions_of_time);
+  for (size_t s = 0; s < test_points[0].size(); ++s) {
+    std::array<double, Map::dim> test_point{};
+    for (size_t d = 0; d < Map::dim; ++d) {
+      gsl::at(test_point, d) = gsl::at(test_points, d)[s];
+    }
+    test_hessian_time_time(map, test_point, time, functions_of_time,
+                           local_approx);
+    INFO("Test time-time Hessian of DataVectors");
+    CAPTURE(test_point);
+    const auto hessian_at_point =
+        map.hessian_time_time(test_point, time, functions_of_time);
+    for (size_t i = 0; i < Map::dim; ++i) {
+      INFO("i: " << i);
+      CHECK(gsl::at(hessian, i)[s] == approx(gsl::at(hessian_at_point, i)));
+    }
+  }
+}
+/// @}
+
+/// @{
+/*!
+ * \ingroup TestingFrameworkGroup
+ * \brief Given a time-dependent Map `map`, checks that its analytic space-space
+ * Hessian \f$\partial_j \partial_k x^i\f$ matches a sixth-order finite
+ * difference approximation of the spatial derivative of the Jacobian.
+ *
+ * All components of the derivative of the Jacobian are checked, also the ones
+ * that are related by the symmetry of the Hessian.
+ *
+ * The finite-difference stencil extends `3e-4` in each direction, so the
+ * `test_point` must be at least that far away from any non-smoothness of the
+ * map.
+ */
+template <typename Map>
+void test_hessian_space_space(
+    const Map& map, const std::array<double, Map::dim>& test_point,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  INFO("Test space-space Hessian");
+  CAPTURE(test_point);
+  CAPTURE(time);
+  const double dx = 1e-4;
+  const auto hessian =
+      map.hessian_space_space(test_point, time, functions_of_time);
+  const auto compute_jacobian = [&map, time, &functions_of_time](
+                                    const std::array<double, Map::dim>& point) {
+    const auto jacobian = map.jacobian(point, time, functions_of_time);
+    std::array<double, Map::dim * Map::dim> result{};
+    for (size_t i = 0; i < Map::dim; ++i) {
+      for (size_t j = 0; j < Map::dim; ++j) {
+        gsl::at(result, i * Map::dim + j) = jacobian.get(i, j);
+      }
+    }
+    return result;
+  };
+  for (size_t k = 0; k < Map::dim; ++k) {
+    const auto numerical_deriv_jacobian =
+        numerical_derivative(compute_jacobian, test_point, k, dx);
+    for (size_t i = 0; i < Map::dim; ++i) {
+      for (size_t j = 0; j < Map::dim; ++j) {
+        INFO("i: " << i << " j: " << j << " k: " << k);
+        CHECK(
+            hessian.get(i, j, k) ==
+            local_approx(gsl::at(numerical_deriv_jacobian, i * Map::dim + j)));
+      }
+    }
+  }
+}
+
+template <typename Map>
+void test_hessian_space_space(
+    const Map& map, const std::array<DataVector, Map::dim>& test_points,
+    const double time, const domain::FunctionsOfTimeMap& functions_of_time,
+    Approx local_approx = Approx::custom().epsilon(1e-10).scale(1.0)) {
+  const auto hessian =
+      map.hessian_space_space(test_points, time, functions_of_time);
+  for (size_t s = 0; s < test_points[0].size(); ++s) {
+    std::array<double, Map::dim> test_point{};
+    for (size_t d = 0; d < Map::dim; ++d) {
+      gsl::at(test_point, d) = gsl::at(test_points, d)[s];
+    }
+    test_hessian_space_space(map, test_point, time, functions_of_time,
+                             local_approx);
+    INFO("Test space-space Hessian of DataVectors");
+    CAPTURE(test_point);
+    const auto hessian_at_point =
+        map.hessian_space_space(test_point, time, functions_of_time);
+    for (size_t i = 0; i < Map::dim; ++i) {
+      for (size_t j = 0; j < Map::dim; ++j) {
+        for (size_t k = j; k < Map::dim; ++k) {
+          INFO("i: " << i << " j: " << j << " k: " << k);
+          CHECK(hessian.get(i, j, k)[s] ==
+                approx(hessian_at_point.get(i, j, k)));
+        }
+      }
+    }
+  }
+}
+/// @}
 
 /*!
  * \ingroup TestingFrameworkGroup
