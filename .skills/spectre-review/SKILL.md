@@ -241,28 +241,68 @@ non-issues:
 Assign each remaining finding a confidence score (0-100). Remove findings
 below 50.
 
-## Step 8: Second-Opinion Critique
+## Step 8: Verify Findings
 
-Spawn a fresh agent using the same model that ran the review agents in Step 4
+The findings to verify are those of Step 3 and Step 4 that survived Step 7.
+Output of tools (clang-format, black, isort, clang-tidy, coverage) is not
+verified; it goes to the report as is. If there are no findings to verify,
+skip this step.
+
+Spawn one fresh agent using the same model that ran the review agents in Step 4
 (do not select a cheaper or smaller model: a weaker critic prunes real issues
 and keeps false positives). Provide it with:
 - The SpECTRE code rules reference (from Step 1)
-- The list of pruned findings (with scores)
-- A summary of what the diff does
+- The full diff, as given to the agents in Step 4
+- The absolute path of the review root, with the same instructions as in
+  Step 4: read and search source files only under that path, and report paths
+  relative to the repository top level
+- The findings to verify, each with `file:line`, severity, the rule it
+  violates or its realistic failure scenario, and the explanation. Do not
+  include the confidence scores of Step 7 or which step or agent produced a
+  finding.
+- The bar for findings from Step 4
 
-Ask the critique agent to:
-1. Score each finding 0-100 for "is this a real, actionable issue with a
-   realistic failure scenario in this project?"
-2. Flag any remaining false positives, and findings whose scenario is not
-   realistic, with reasoning
-3. Note if important issues seem to be missing
-4. Return scores and feedback
+Instructions for the agent:
+- Try to refute each finding by reading the code. Do not judge a finding by
+  how plausible it sounds.
+- Only read and search. Do not build, run tests, edit files, or change the
+  git state.
+- For each finding, read the cited file at the cited line and as much of the
+  surrounding code as needed to decide (callers, definitions of what is
+  called, the tests). Check that:
+  - the code at `file:line` is what the finding says it is, and the line is
+    introduced by the diff;
+  - for an issue with a failure scenario: the scenario can occur in this
+    project. Look for what would prevent it, such as a check or `ASSERT`
+    earlier in the function or in the callers, option parsing that rejects
+    the input, or a type or template constraint that excludes the case;
+  - for a violation of the code rules reference: the rule applies to this
+    line. No failure scenario is needed;
+  - for a suggestion to use an existing utility: the utility exists under
+    the review root and does what the code needs.
+- Return one verdict per finding, with the `file:line` of the code read that
+  decides it and a one-line reason:
+  - `CONFIRMED`: the code was read and the finding holds.
+  - `REFUTED`: the cited code shows that the finding is wrong or that its
+    scenario cannot occur.
+  - `UNVERIFIED`: reading the code does not decide it (e.g. it would need a
+    build or a run).
+- Do not search for further issues. If an issue that is not in the list is
+  noticed while reading, report it separately in the format of Step 4, with
+  the `file:line` that shows it.
 
-After receiving the critique agent's feedback:
-- Remove findings scored < 40
-- Downgrade severity (e.g., important -> suggestion) for findings scored
-  40-60
-- Consider adding issues the critique agent suggested (verify them first)
+After receiving the verdicts:
+- `CONFIRMED`: keep the finding at its severity.
+- `REFUTED`: read the code the agent cites. If it shows what the agent
+  claims, remove the finding. Otherwise treat the finding as `UNVERIFIED`.
+- `UNVERIFIED`: downgrade the severity by one level (critical -> important ->
+  suggestion; a suggestion stays a suggestion) and mark the finding
+  "(unverified)" in the report.
+- Issues the agent added: read the code yourself and add only those that
+  hold and meet the bar of Step 4.
+
+Keep the number of findings checked, confirmed, refuted, and unverified for
+the report.
 
 ## Step 9: Final Report
 

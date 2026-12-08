@@ -8,6 +8,8 @@ Link to files and lines.
 
 **Reviewing**: [PR #N: title | local changes on branch `name`]
 **Files changed**: N (X C++, Y Python, Z CMake)
+[If findings were verified in Step 8:]
+**Verification**: N findings checked, X confirmed, Y refuted, Z unverified
 
 #### Formatting
 [clang-format / black / isort changes, or "No formatting issues."]
@@ -42,6 +44,9 @@ or the reason it was skipped]
 [Files with no test target: "Coverage not checked: file1.cpp, file2.hpp (no test
 target found)"]
 ```
+
+Add "(unverified)" after the description of each finding that Step 8 could
+not verify. Do not list refuted findings.
 
 If no issues at all: "No issues found. Checked style, patterns, bugs,
 formatting, and CI compliance."
