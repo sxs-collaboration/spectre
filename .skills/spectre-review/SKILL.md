@@ -93,7 +93,20 @@ rebaseme, testing, rebase.
 ## Step 4: Code Review (2 Parallel Agents)
 
 Launch 2 parallel agents. Provide each with the full diff and the
-SpECTRE code rules reference shown above.
+SpECTRE code rules reference shown above, and give both this bar:
+- Report only issues with a realistic failure scenario: a concrete input or
+  usage that can actually occur in this project (e.g. the options in the
+  input files under `tests/InputFiles/`, 1D/2D/3D instantiations, the
+  supported bases, quadratures, and coordinate maps, points on an axis or at
+  the origin of a coordinate system, running on several cores or nodes with
+  migration and checkpoint/restart, CI runs of this repository) and what then
+  goes wrong.
+- A violation of the code rules reference is always a finding; it does not
+  need a failure scenario.
+- Other issues without a scenario (theoretical inputs, hypothetical misuse, unlikely
+  combinations of external states) are not findings. List them, if at all,
+  in one line each as edge cases.
+- Do not aim for a number of findings: "no issues" is a valid result.
 
 ### Agent A: Style, Patterns & Idioms
 Instructions for the agent:
@@ -106,7 +119,7 @@ Instructions for the agent:
   `src/NumericalAlgorithms/`, or `src/Utilities/` to find an existing utility
 - Only flag issues in lines that the diff introduces (not pre-existing code)
 - For each finding: `file:line`, severity (`critical`/`important`/`suggestion`),
-  explanation
+  the rule it violates or its realistic failure scenario, explanation
 
 ### Agent B: Bugs, Logic, Tests & Documentation
 Instructions for the agent:
@@ -120,7 +133,8 @@ Instructions for the agent:
   `tests/Unit/Foo/Test_Bar.cpp`)
 - Check that new `.cpp`/`.hpp` files are listed in their `CMakeLists.txt`
 - Only flag issues introduced by the diff
-- For each finding: `file:line`, severity, explanation
+- For each finding: `file:line`, severity, realistic failure scenario,
+  explanation
 - Check for potentially problematic floating point math like:
   - Catastrophic cancellation: subtraction of nearly-equal values
     (`a - b` where `a ~ b`).
@@ -154,28 +168,34 @@ Read `references/coverage-steps.md` and follow those instructions exactly.
 
 ## Step 7: Self-Review Prune
 
-Combine all findings from steps 2-6. Review each finding and REMOVE only clear
+Combine the findings of Steps 3 and 4. The output of the tools in Steps 2, 5,
+and 6 (clang-format, black, isort, clang-tidy, coverage) is not pruned; it
+goes to the report as is. Review each finding and REMOVE only clear
 non-issues:
 - False positives (pattern match that isn't the actual flagged issue)
 - Pre-existing issues not introduced by this diff, except missing includes
 - Issues suppressed by `// NOLINT(...)` comments
 - Exact duplicates between agents or between agents and formatting/CI checks
+- Findings without a realistic failure scenario (rule violations excepted);
+  keep them only as one-line edge cases
 
 Assign each remaining finding a confidence score (0-100). Remove findings
-below 50. Keep all findings scoring 50 or above -- err on the side of including
-borderline issues rather than missing real ones.
+below 50.
 
-## Step 8: Lightweight Model Critique
+## Step 8: Second-Opinion Critique
 
-Spawn an agent using the cheapest available model (Claude Code: `haiku`;
-Codex: `gpt-5.4-mini`). Provide it with:
+Spawn a fresh agent using the same model that ran the review agents in Step 4
+(do not select a cheaper or smaller model: a weaker critic prunes real issues
+and keeps false positives). Provide it with:
 - The SpECTRE code rules reference (from Step 1)
 - The list of pruned findings (with scores)
 - A summary of what the diff does
 
 Ask the critique agent to:
-1. Score each finding 0-100 for "is this a real, actionable issue?"
-2. Flag any remaining false positives with reasoning
+1. Score each finding 0-100 for "is this a real, actionable issue with a
+   realistic failure scenario in this project?"
+2. Flag any remaining false positives, and findings whose scenario is not
+   realistic, with reasoning
 3. Note if important issues seem to be missing
 4. Return scores and feedback
 

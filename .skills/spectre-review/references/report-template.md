@@ -24,6 +24,10 @@ N. **Description** `file:line`
 N. **Description** `file:line`
    Explanation.
 
+[If any:]
+#### Edge Cases (not acted on)
+N. One line each, numbered.
+
 #### CI Pre-Check Warnings
 [Issues that CI will flag, or "None."]
 
