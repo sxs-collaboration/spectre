@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "DataStructures/DataVector.hpp"
 #include "DataStructures/Tensor/EagerMath/DeterminantAndInverse.hpp"
 #include "DataStructures/Tensor/Identity.hpp"
 #include "DataStructures/Tensor/Tensor.hpp"
@@ -467,19 +468,54 @@ auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::jacobian_impl(
 }
 
 namespace detail {
-template <typename T, TimeIndependentMap Map, size_t Dim>
-std::array<T, Dim> get_frame_velocity(
-    const Map& /*the_map*/, const std::array<T, Dim>& /*point*/,
-    const double /*t*/, const FunctionsOfTimeMap& /*funcs_of_time*/) {
-  return std::array<T, Dim>{};
+template <typename T, size_t Dim>
+struct MapDerivatives {
+  tnsr::Ij<T, Dim, Frame::NoFrame> jacobian{};
+  std::array<T, Dim> frame_velocity{};
+};
+
+// Evaluate the derivatives at the input point and advance the point in place.
+template <typename Map, typename T, size_t Dim>
+MapDerivatives<T, Dim> evaluate_map(
+    const gsl::not_null<std::array<T, Dim>*> point, const Map& map,
+    const double time, const FunctionsOfTimeMap& functions_of_time) {
+  MapDerivatives<T, Dim> result{};
+  if constexpr (CoordinateMap_detail::has_combined_coords_frame_velocity_jacs_v<
+                    Dim, Map> and
+                std::is_same_v<T, DataVector>) {
+    map.coords_frame_velocity_jacobian(
+        point, make_not_null(&result.frame_velocity),
+        make_not_null(&result.jacobian), time, functions_of_time);
+  } else {
+    get_jacobian(make_not_null(&result.jacobian), map, *point, time,
+                 functions_of_time, is_jacobian_time_dependent_t<Map, T>{});
+    if constexpr (is_map_time_dependent_v<Map>) {
+      result.frame_velocity =
+          map.frame_velocity(*point, time, functions_of_time);
+    }
+    CoordinateMap_detail::apply_map(point, map, time, functions_of_time,
+                                    is_map_time_dependent_t<Map>{});
+  }
+  return result;
 }
 
-template <typename T, TimeDependentMap Map, size_t Dim>
-std::array<T, Dim> get_frame_velocity(const Map& the_map,
-                                      const std::array<T, Dim>& point,
-                                      const double t,
-                                      const FunctionsOfTimeMap& funcs_of_time) {
-  return the_map.frame_velocity(point, t, funcs_of_time);
+// v_new = v_outer + J_outer v_inner. Reuse the outer map's velocity storage.
+template <bool MapIsTimeDependent, typename T, size_t Dim, typename Frame>
+void compose_frame_velocity(
+    const gsl::not_null<tnsr::I<T, Dim, Frame>*> inner_velocity,
+    const gsl::not_null<MapDerivatives<T, Dim>*> outer) {
+  for (size_t i = 0; i < Dim; ++i) {
+    auto& component = gsl::at(outer->frame_velocity, i);
+    if constexpr (MapIsTimeDependent) {
+      component += outer->jacobian.get(i, 0) * inner_velocity->get(0);
+    } else {
+      component = outer->jacobian.get(i, 0) * inner_velocity->get(0);
+    }
+    for (size_t k = 1; k < Dim; ++k) {
+      component += outer->jacobian.get(i, k) * inner_velocity->get(k);
+    }
+  }
+  *inner_velocity = tnsr::I<T, Dim, Frame>{std::move(outer->frame_velocity)};
 }
 }  // namespace detail
 
@@ -498,103 +534,36 @@ auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::
   Jacobian<T, dim, SourceFrame, TargetFrame> jac{};
   tnsr::I<T, dim, TargetFrame> frame_velocity{};
 
-  tuple_transform(
-      maps_,
-      [&frame_velocity, &jac, &mapped_point, time, &functions_of_time](
-          const auto& map, auto index, const std::tuple<Maps...>& /*maps*/) {
-        constexpr size_t count = decltype(index)::value;
-        using Map = std::decay_t<decltype(map)>;
-        static constexpr bool is_time_dependent =
-            domain::is_map_time_dependent_v<Map>;
-        static constexpr bool use_combined_call =
-            CoordinateMap_detail::has_combined_coords_frame_velocity_jacs_v<
-                dim, Map> and
-            std::is_same_v<T, DataVector>;
-
-        [[maybe_unused]] std::array<T, dim> noframe_frame_velocity{};
-        tnsr::Ij<T, dim, Frame::NoFrame> noframe_jac{};
-        if constexpr (use_combined_call) {
-          map.coords_frame_velocity_jacobian(
-              make_not_null(&mapped_point),
-              make_not_null(&noframe_frame_velocity),
-              make_not_null(&noframe_jac), time, functions_of_time);
-        } else {
-          // if the map is the identity we do not compute it unless it is the
-          // first map, then it is used for initialization
-          if (not(map.is_identity() and count != 0)) {
-            ::domain::detail::get_jacobian(
-                make_not_null(&noframe_jac), map, mapped_point, time,
-                functions_of_time,
-                domain::is_jacobian_time_dependent_t<Map, T>{});
-            if constexpr (is_time_dependent) {
-              noframe_frame_velocity = domain::detail::get_frame_velocity(
-                  map, mapped_point, time, functions_of_time);
-            }
-            CoordinateMap_detail::apply_map(
-                make_not_null(&mapped_point), map, time, functions_of_time,
-                domain::is_map_time_dependent_t<decltype(map)>{});
-          }
-        }
-        if constexpr (count == 0) {
-          for (size_t target = 0; target < dim; ++target) {
-            for (size_t source = 0; source < dim; ++source) {
-              jac.get(target, source) =
-                  std::move(noframe_jac.get(target, source));
-            }
-          }
-          // Set frame velocity
-          if constexpr (is_time_dependent) {
-            for (size_t i = 0; i < dim; ++i) {
-              frame_velocity.get(i) =
-                  std::move(gsl::at(noframe_frame_velocity, i));
-            }
-          } else {
-            // If the first map is time-independent the velocity is
-            // initialized to zero
-            for (size_t i = 0; i < frame_velocity.size(); ++i) {
-              frame_velocity[i] = make_with_value<T>(get<0, 0>(jac), 0.0);
-            }
-          }
-        } else if (LIKELY(not map.is_identity())) {
-          // WARNING: we have assumed that if the map is the identity the frame
-          // velocity is also zero. That is, we do not optimize for the map
-          // being instantaneously zero.
-          ::domain::detail::multiply_jacobian(make_not_null(&jac), noframe_jac);
-
-          if constexpr (is_time_dependent) {
-            for (size_t target_frame_index = 0; target_frame_index < dim;
-                 ++target_frame_index) {
-              for (size_t source_frame_index = 0; source_frame_index < dim;
-                   ++source_frame_index) {
-                gsl::at(noframe_frame_velocity, target_frame_index) +=
-                    noframe_jac.get(target_frame_index, source_frame_index) *
-                    frame_velocity.get(source_frame_index);
-              }
-            }
-          } else {
-            for (size_t target_frame_index = 0; target_frame_index < dim;
-                 ++target_frame_index) {
-              size_t source_frame_index = 0;
-              gsl::at(noframe_frame_velocity, target_frame_index) =
-                  noframe_jac.get(target_frame_index, source_frame_index) *
-                  frame_velocity.get(source_frame_index);
-              for (source_frame_index = 1; source_frame_index < dim;
-                   ++source_frame_index) {
-                gsl::at(noframe_frame_velocity, target_frame_index) +=
-                    noframe_jac.get(target_frame_index, source_frame_index) *
-                    frame_velocity.get(source_frame_index);
-              }
-            }
-          }
-          for (size_t target_frame_index = 0; target_frame_index < dim;
-               ++target_frame_index) {
-            using std::swap;
-            swap(gsl::at(noframe_frame_velocity, target_frame_index),
-                 frame_velocity.get(target_frame_index));
-          }
-        }
-      },
-      maps_);
+  tuple_transform(maps_, [&](const auto& map, auto index) {
+    constexpr bool first_map = decltype(index)::value == 0;
+    constexpr bool map_moves =
+        is_map_time_dependent_v<std::decay_t<decltype(map)>>;
+    // The first map is always evaluated because it initializes the Jacobian
+    // and the frame velocity.
+    //
+    // WARNING: we have assumed that if the map is the identity the frame
+    // velocity is also zero. That is, we do not optimize for the map being
+    // instantaneously the identity.
+    if (not first_map and map.is_identity()) {
+      return;
+    }
+    auto outer = detail::evaluate_map(make_not_null(&mapped_point), map, time,
+                                      functions_of_time);
+    if constexpr (first_map) {
+      std::move(outer.jacobian.begin(), outer.jacobian.end(), jac.begin());
+      if constexpr (map_moves) {
+        frame_velocity =
+            tnsr::I<T, dim, TargetFrame>{std::move(outer.frame_velocity)};
+      } else {
+        frame_velocity =
+            make_with_value<tnsr::I<T, dim, TargetFrame>>(mapped_point[0], 0.0);
+      }
+    } else {
+      detail::multiply_jacobian(make_not_null(&jac), outer.jacobian);
+      detail::compose_frame_velocity<map_moves>(make_not_null(&frame_velocity),
+                                                make_not_null(&outer));
+    }
+  });
   return std::tuple<tnsr::I<T, dim, TargetFrame>,
                     InverseJacobian<T, dim, SourceFrame, TargetFrame>,
                     Jacobian<T, dim, SourceFrame, TargetFrame>,
