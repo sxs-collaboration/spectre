@@ -30,6 +30,7 @@
 #include "Evolution/Tags/Filter.hpp"
 #include "Framework/TestCreation.hpp"
 #include "Framework/TestHelpers.hpp"
+#include "Helpers/NumericalAlgorithms/LinearOperators/Filters/TestHelpers.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/FilledCylinder.hpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/FilledCylinder.tpp"
 #include "NumericalAlgorithms/LinearOperators/Filters/Filter.hpp"
@@ -380,6 +381,12 @@ void test_apply_in_volume() {
         to_unsigned(p.radial_angular_half), to_unsigned(p.z_half),
         p.num_modes_to_kill);
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial_vars, expected,
+        [&](const auto view) {
+          filter.apply_in_volume(view, mesh, std::nullopt, std::nullopt);
+        },
+        custom_approx);
   }
 
   // Buffer reuse: applying the same filter object twice to identical input
@@ -432,6 +439,12 @@ void test_apply_on_boundary() {
         make_not_null(&expected), face, 36.0, to_unsigned(radial_angular_half),
         num_modes_to_kill);
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial, expected,
+        [&](const auto view) {
+          filter.apply_on_boundary(view, face, std::nullopt, std::nullopt);
+        },
+        custom_approx);
   }
 
   // Mantle face: slice away dim 0, then mortar-converted to Fourier/Equiangular
@@ -458,6 +471,12 @@ void test_apply_on_boundary() {
         Spectral::filtering::exponential_filter(
             face.slice_through(1), 36.0, static_cast<unsigned>(*z_half)));
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial, expected,
+        [&](const auto view) {
+          filter.apply_on_boundary(view, face, std::nullopt, std::nullopt);
+        },
+        custom_approx);
   }
 
   // Mantle (radial) face with no disk exponential roll-off: exercises the
@@ -490,6 +509,13 @@ void test_apply_on_boundary() {
         Spectral::filtering::exponential_filter(
             face.slice_through(1), 36.0, static_cast<unsigned>(*z_half)));
     CHECK_VARIABLES_CUSTOM_APPROX(vars, expected, custom_approx);
+    TestHelpers::LinearOperators::Filters::check_filters_view_in_place(
+        initial, expected,
+        [&](const auto view) {
+          cutoff_filter.apply_on_boundary(view, face, std::nullopt,
+                                          std::nullopt);
+        },
+        custom_approx);
   }
 
   // Angular faces do not exist: the angular direction is periodic, so slicing
