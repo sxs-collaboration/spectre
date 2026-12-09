@@ -74,7 +74,11 @@ following configuration options:
   several execution space instances. In the latter case fence only the instance
   that needs it, e.g. `exec.fence()`.
 - Test device code by comparing against its host counterpart. The tests run on
-  the host backend in CI, which has no GPUs.
+  the host backend in CI, which has no GPUs. Name the test files with a
+  `Kokkos` suffix as well, e.g. `Test_VariablesKokkos.cpp`. Tag every test case
+  that runs Kokkos code with `[Kokkos]`, so `ctest -L kokkos` runs all of them,
+  e.g. on a machine with a GPU. This includes test cases in other files that
+  also run some of their checks in a Kokkos kernel, e.g. in `Test_Trace.cpp`.
 - `ASSERT` and `ERROR` work in device code. On the device the message is
   streamed into a `DeviceMessage` (`Utilities/ErrorHandling/DeviceMessage.hpp`)
   and passed to `Kokkos::abort`. Only the first failing GPU thread prints its

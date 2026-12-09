@@ -28,7 +28,8 @@ KOKKOS_FUNCTION std::array<char, 128> stream_all(const Ts&... values) {
 }
 }  // namespace
 
-SPECTRE_TEST_CASE("Unit.Utilities.Kokkos.DeviceMessage", "[Utilities][Unit]") {
+SPECTRE_TEST_CASE("Unit.Utilities.Kokkos.DeviceMessage",
+                  "[Utilities][Unit][Kokkos]") {
   // Formats the same message in a kernel and on the host. The doubles are
   // scaled to [1, 10) exactly, so the device's `log10` and `pow` give the same
   // digits as the host's.

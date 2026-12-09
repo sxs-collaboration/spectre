@@ -29,6 +29,7 @@ allowed_tags = [
     "Hydro",
     "IO",
     "Informer",
+    "Kokkos",
     "Limiters",
     "LinearAlgebra",
     "LinearOperators",
