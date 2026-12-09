@@ -314,55 +314,57 @@ NUM_TASKS_PER_NODE=5
             "001",
         )
 
-    def test_cli(self):
-        runner = CliRunner()
-        runner.invoke(
-            schedule_command,
-            [
-                str(self.input_file_template),
-                "-E",
-                str(self.executable),
-                "-o",
-                str(self.test_dir / "Run"),
-                "-p",
-                "extra_option=TestOpt",
-                "-p",
-                "metadata_option=MetaOpt",
-            ],
-            catch_exceptions=False,
-        )
-        runner.invoke(
-            schedule_command,
-            [
-                str(self.input_file_template),
-                "-E",
-                str(self.executable),
-                "-O",
-                str(self.test_dir / "Segments"),
-                "-p",
-                "extra_option=TestOpt",
-                "-p",
-                "metadata_option=MetaOpt",
-                "--scheduler",
-                "cat",
-                "--submit-script-template",
-                str(self.submit_script_template),
-                "--submit",
-            ],
-            catch_exceptions=False,
-        )
-        checkpoint = Checkpoint.match(
-            self.test_dir
-            / "Segments/0000_InputFile/Checkpoints/Checkpoint_0000"
-        )
-        checkpoint.path.mkdir(parents=True)
-        runner.invoke(
-            resubmit_command,
-            [
-                str(self.test_dir / "Segments"),
-            ],
-            catch_exceptions=False,
-        )
+    # Test has multiple issues.  Submits batch jobs, doesn't seem to
+    # actually test things it claims to.  See issue #7557.
+    # def test_cli(self):
+    #     runner = CliRunner()
+    #     runner.invoke(
+    #         schedule_command,
+    #         [
+    #             str(self.input_file_template),
+    #             "-E",
+    #             str(self.executable),
+    #             "-o",
+    #             str(self.test_dir / "Run"),
+    #             "-p",
+    #             "extra_option=TestOpt",
+    #             "-p",
+    #             "metadata_option=MetaOpt",
+    #         ],
+    #         catch_exceptions=False,
+    #     )
+    #     runner.invoke(
+    #         schedule_command,
+    #         [
+    #             str(self.input_file_template),
+    #             "-E",
+    #             str(self.executable),
+    #             "-O",
+    #             str(self.test_dir / "Segments"),
+    #             "-p",
+    #             "extra_option=TestOpt",
+    #             "-p",
+    #             "metadata_option=MetaOpt",
+    #             "--scheduler",
+    #             "cat",
+    #             "--submit-script-template",
+    #             str(self.submit_script_template),
+    #             "--submit",
+    #         ],
+    #         catch_exceptions=False,
+    #     )
+    #     checkpoint = Checkpoint.match(
+    #         self.test_dir
+    #         / "Segments/0000_InputFile/Checkpoints/Checkpoint_0000"
+    #     )
+    #     checkpoint.path.mkdir(parents=True)
+    #     runner.invoke(
+    #         resubmit_command,
+    #         [
+    #             str(self.test_dir / "Segments"),
+    #         ],
+    #         catch_exceptions=False,
+    #     )
 
 
 if __name__ == "__main__":
