@@ -44,7 +44,7 @@ popd >/dev/null
 cmake -D DOCS_ONLY=TRUE source
 # Ignore doxygen failures.  We want them to be displayed, but we still
 # usually get usable documentation.
-make doc-check || :
-rm -rf "${outdir}"
+cmake --build . --target doc-check || :
 popd >/dev/null
+rm -rf "${outdir}"
 mv "${tmpdir}/docs/html" "${outdir}"
