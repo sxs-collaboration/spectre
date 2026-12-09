@@ -79,6 +79,8 @@ following configuration options:
   that runs Kokkos code with `[Kokkos]`, so `ctest -L kokkos` runs all of them,
   e.g. on a machine with a GPU. This includes test cases in other files that
   also run some of their checks in a Kokkos kernel, e.g. in `Test_Trace.cpp`.
+  The `kokkos-tests` target builds these tests, and they run on a GPU on CI (see
+  `.cscs-ci/DeviceTests.yml`).
 - `ASSERT` and `ERROR` work in device code. On the device the message is
   streamed into a `DeviceMessage` (`Utilities/ErrorHandling/DeviceMessage.hpp`)
   and passed to `Kokkos::abort`. Only the first failing GPU thread prints its
