@@ -41,11 +41,13 @@ From: sxscollaboration/spectre:agents
     # Point CMake to the serial HDF5 library.
     export HDF5_ROOT=/usr/lib/x86_64-linux-gnu/hdf5/serial
 
+%arguments
+    CLAUDE_CODE_VERSION=latest
+
 %post
     # Install global npm packages (Claude Code and codex)
     echo "=== Installing global npm packages ==="
-    # If you want a different CLAUDE_CODE_VERSION at build-time, set CLAUDE_CODE_VERSION in the environment when building
-    npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" || npm install -g @anthropic-ai/claude-code
+    npm install -g "@anthropic-ai/claude-code@{{ CLAUDE_CODE_VERSION }}"
     npm install -g @openai/codex || true
     npm install -g @github/copilot
 
@@ -58,9 +60,9 @@ From: sxscollaboration/spectre:agents
     Claude Code.
     - To build, run:
         apptainer build --fakeroot SpectreAi.sif ./CodingAgents.def
-    - To change CLAUDE_CODE_VERSION at build time, set the environment variable
-      CLAUDE_CODE_VERSION when building the container, for example:
-        CLAUDE_CODE_VERSION=1.2.3 singularity build spectre.sif Singularity.def
+    - To pin the Claude Code version (default: latest), pass a build argument:
+        apptainer build --fakeroot --build-arg CLAUDE_CODE_VERSION=1.2.3 \
+          SpectreAi.sif ./CodingAgents.def
     - NVIDIA nvcc 13.3 is pre-installed. To build SpECTRE with Kokkos + CUDA
       (Kokkos is fetched automatically by SpECTRE's CMake — no separate Kokkos
       install is needed):

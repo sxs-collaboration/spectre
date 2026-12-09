@@ -1,6 +1,6 @@
 ---
-triggers:
-  - glob: "**/CMakeLists.txt"
+paths:
+  - "**/CMakeLists.txt"
 ---
 
 - Files listed in spectre_target_sources() and spectre_target_headers() must be
