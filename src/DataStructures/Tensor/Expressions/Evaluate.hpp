@@ -329,63 +329,18 @@ constexpr std::array<size_t, NumIndices> get_reordered_tensorindex_values(
 
 /*!
  * \ingroup TensorExpressionsGroup
- * \brief Evaluate subtrees of the RHS expression or the RHS expression as a
- * whole and assign the result to the LHS tensor
- *
- * \details This is for internal use only and should never be directly called.
- * See `tenex::evaluate` and use it, instead.
- *
- * `EvaluateSubtrees` controls whether we wish to evaluate RHS subtrees or the
- * entire RHS expression as one expression. See`TensorExpression` documentation
- * on equation splitting for more details on what this means.
- *
- * If `EvaluateSubtrees == false`, then it's safe if the LHS tensor is used in
- * the RHS expression, so long as the generic index orders are the same. This
- * means that the callee of this function needs to first verify this is true
- * before calling this function. Under these conditions, this is a safe
- * operation because the implementation modifies each LHS component once and
- * does not revisit and access any LHS components after they've been updated.
- * For example, say we do `tenex::evaluate<ti_a, ti_b>(make_not_null(&L),
- * 5.0 * L(ti_a, ti_b));`. This function will first compute the RHS for some
- * concrete LHS, e.g. \f$L_{00}\f$. To compute this, it accesses \f$L_{00}\f$
- * in the RHS tree, multiplies it by `5.0`, then updates \f$L_{00}\f$ to be the
- * result of this multiplication. Next, it might compute \f$L_{01}\f$, where
- * only \f$L_{01}\f$ is accessed, and which hasn't yet been modified. Then the
- * next component is computed and updated, and so forth. These steps are
- * performed once for each unique LHS index. Therefore, it is important to note
- * that this kind of operation being safe to perform is
- * implementation-dependent. Specifically, the safety of the operation depends
- * on the order of LHS component access and assignment.
- *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
- *
- * @tparam EvaluateSubtrees whether or not to evaluate subtrees of RHS
- * expression
- * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
- * tensor expression, e.g. `ti::a`, `ti::b`, `ti::c`
- * @param lhs_tensor pointer to the resultant LHS `Tensor` to fill
- * @param rhs_tensorexpression the RHS TensorExpression to be evaluated
+ * \brief Compile-time checks that the RHS expression `RhsExpression` can be
+ * assigned to a LHS tensor with data type `LhsDataType`, symmetry
+ * `LhsSymmetry`, indices `LhsIndexList` and generic indices `LhsTensorIndices`
  */
-template <bool EvaluateSubtrees, typename... LhsTensorIndices,
-          typename LhsDataType, typename LhsSymmetry, typename LhsIndexList,
-          typename Derived, typename RhsDataType, typename RhsSymmetry,
-          typename RhsIndexList, typename... RhsTensorIndices,
-          size_t... LhsInts>
-void evaluate_impl(
-    const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
-        lhs_tensor,
-    const TensorExpression<Derived, RhsDataType, RhsSymmetry, RhsIndexList,
-                           tmpl::list<RhsTensorIndices...>>&
-        rhs_tensorexpression,
-    const std::index_sequence<LhsInts...>& /*lhs_ints*/) {
-  constexpr size_t num_lhs_indices = sizeof...(LhsTensorIndices);
-  constexpr size_t num_rhs_indices = sizeof...(RhsTensorIndices);
-
+template <typename LhsDataType, typename LhsSymmetry, typename LhsIndexList,
+          typename RhsExpression, typename... LhsTensorIndices>
+constexpr void assert_valid_evaluation() {
+  using RhsDataType = typename RhsExpression::type;
+  using RhsIndexList = typename RhsExpression::index_list;
   using lhs_tensorindex_list = tmpl::list<LhsTensorIndices...>;
-  using rhs_tensorindex_list = tmpl::list<RhsTensorIndices...>;
-
-  using lhs_tensor_type = typename std::decay_t<decltype(*lhs_tensor)>;
+  using rhs_tensorindex_list = typename RhsExpression::args_list;
+  constexpr size_t num_lhs_indices = sizeof...(LhsTensorIndices);
 
   static_assert(is_supported_tensor_datatype_v<LhsDataType> and
                     is_supported_tensor_datatype_v<RhsDataType>,
@@ -447,15 +402,80 @@ void evaluate_impl(
       "e.g. evaluate<ti::a, ti::b>(L, R(ti::b, ti::a));, where R's first "
       "index has 2 spatial dimensions but L's second index has 3 spatial "
       "dimensions. Check RHS and LHS indices that use the same generic index.");
-  static_assert(Derived::height_relative_to_closest_tensor_leaf_in_subtree <
-                    std::numeric_limits<size_t>::max(),
-                "Either no Tensors were found in the RHS TensorExpression or "
-                "the depth of the tree exceeded the maximum size_t value (very "
-                "unlikely). If there is indeed a Tensor in the RHS expression "
-                "and assuming the tree's height is not actually the maximum "
-                "size_t value, then there is a flaw in the logic for computing "
-                "the derived TensorExpression types' member, "
-                "height_relative_to_closest_tensor_leaf_in_subtree.");
+  static_assert(
+      RhsExpression::height_relative_to_closest_tensor_leaf_in_subtree <
+          std::numeric_limits<size_t>::max(),
+      "Either no Tensors were found in the RHS TensorExpression or "
+      "the depth of the tree exceeded the maximum size_t value (very "
+      "unlikely). If there is indeed a Tensor in the RHS expression "
+      "and assuming the tree's height is not actually the maximum "
+      "size_t value, then there is a flaw in the logic for computing "
+      "the derived TensorExpression types' member, "
+      "height_relative_to_closest_tensor_leaf_in_subtree.");
+}
+
+/*!
+ * \ingroup TensorExpressionsGroup
+ * \brief Evaluate subtrees of the RHS expression or the RHS expression as a
+ * whole and assign the result to the LHS tensor
+ *
+ * \details This is for internal use only and should never be directly called.
+ * See `tenex::evaluate` and use it, instead.
+ *
+ * `EvaluateSubtrees` controls whether we wish to evaluate RHS subtrees or the
+ * entire RHS expression as one expression. See`TensorExpression` documentation
+ * on equation splitting for more details on what this means.
+ *
+ * If `EvaluateSubtrees == false`, then it's safe if the LHS tensor is used in
+ * the RHS expression, so long as the generic index orders are the same. This
+ * means that the callee of this function needs to first verify this is true
+ * before calling this function. Under these conditions, this is a safe
+ * operation because the implementation modifies each LHS component once and
+ * does not revisit and access any LHS components after they've been updated.
+ * For example, say we do `tenex::evaluate<ti_a, ti_b>(make_not_null(&L),
+ * 5.0 * L(ti_a, ti_b));`. This function will first compute the RHS for some
+ * concrete LHS, e.g. \f$L_{00}\f$. To compute this, it accesses \f$L_{00}\f$
+ * in the RHS tree, multiplies it by `5.0`, then updates \f$L_{00}\f$ to be the
+ * result of this multiplication. Next, it might compute \f$L_{01}\f$, where
+ * only \f$L_{01}\f$ is accessed, and which hasn't yet been modified. Then the
+ * next component is computed and updated, and so forth. These steps are
+ * performed once for each unique LHS index. Therefore, it is important to note
+ * that this kind of operation being safe to perform is
+ * implementation-dependent. Specifically, the safety of the operation depends
+ * on the order of LHS component access and assignment.
+ *
+ * \note `LhsTensorIndices` must be passed by reference because non-type
+ * template parameters cannot be class types until C++20.
+ *
+ * @tparam EvaluateSubtrees whether or not to evaluate subtrees of RHS
+ * expression
+ * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
+ * tensor expression, e.g. `ti::a`, `ti::b`, `ti::c`
+ * @param lhs_tensor pointer to the resultant LHS `Tensor` to fill
+ * @param rhs_tensorexpression the RHS TensorExpression to be evaluated
+ */
+template <bool EvaluateSubtrees, typename... LhsTensorIndices,
+          typename LhsDataType, typename LhsSymmetry, typename LhsIndexList,
+          typename Derived, typename RhsDataType, typename RhsSymmetry,
+          typename RhsIndexList, typename... RhsTensorIndices,
+          size_t... LhsInts>
+void evaluate_impl(
+    const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
+        lhs_tensor,
+    const TensorExpression<Derived, RhsDataType, RhsSymmetry, RhsIndexList,
+                           tmpl::list<RhsTensorIndices...>>&
+        rhs_tensorexpression,
+    const std::index_sequence<LhsInts...>& /*lhs_ints*/) {
+  constexpr size_t num_lhs_indices = sizeof...(LhsTensorIndices);
+  constexpr size_t num_rhs_indices = sizeof...(RhsTensorIndices);
+
+  using rhs_tensorindex_list = tmpl::list<RhsTensorIndices...>;
+
+  using lhs_tensor_type = typename std::decay_t<decltype(*lhs_tensor)>;
+  using rhs_expression_type =
+      typename std::decay_t<decltype(~rhs_tensorexpression)>;
+  assert_valid_evaluation<LhsDataType, LhsSymmetry, LhsIndexList,
+                          rhs_expression_type, LhsTensorIndices...>();
 
   if constexpr (EvaluateSubtrees) {
     // Make sure the LHS tensor doesn't also appear in the RHS tensor expression
@@ -498,9 +518,6 @@ void evaluate_impl(
   // positions of indices in LHS tensor where concrete time indices are used
   constexpr auto lhs_time_index_positions =
       get_time_index_positions<reordered_lhs_tensorindex_list>();
-
-  using rhs_expression_type =
-      typename std::decay_t<decltype(~rhs_tensorexpression)>;
 
   for (size_t i = 0; i < lhs_tensor_type::size(); i++) {
     auto lhs_multi_index =
