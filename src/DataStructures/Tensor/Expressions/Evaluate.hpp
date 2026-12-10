@@ -653,9 +653,6 @@ SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate_components(
  * implementation-dependent. Specifically, the safety of the operation depends
  * on the order of LHS component access and assignment.
  *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
- *
  * @tparam EvaluateSubtrees whether or not to evaluate subtrees of RHS
  * expression
  * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
@@ -728,9 +725,6 @@ void evaluate_impl(
  *
  * \details This is for internal use only and should never be directly called.
  * See `tenex::evaluate` and use it, instead.
- *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
  *
  * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
  * tensor expression, e.g. `ti::a`, `ti::b`, `ti::c`
@@ -855,9 +849,6 @@ void evaluate_impl(
  * Kokkos kernel. The LHS components are computed and assigned one after the
  * other in storage order.
  *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
- *
  * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
  * tensor expression, e.g. `ti::a`, `ti::b`, `ti::c`
  * @param lhs_tensor pointer to the resultant LHS `Tensor` to fill
@@ -925,9 +916,6 @@ SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION void evaluate(
  * \note Unlike the evaluation of a tensor expression of a device-capable data
  * type, this can't be called in device code.
  *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
- *
  * @tparam LhsTensorIndices the `TensorIndex`s of the `Tensor` on the LHS of the
  * tensor expression, e.g. `ti::a`, `ti::b`, `ti::c`
  * @param lhs_tensor pointer to the resultant LHS `Tensor` to fill
@@ -988,11 +976,6 @@ void evaluate(
  * index will not appear in the LHS tensor (i.e. there will NOT be a
  * corresponding LHS index where only the time index of that index has been
  * computed and its spatial indices are empty).
- * \endparblock
- *
- * \parblock
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
  * \endparblock
  *
  * @tparam LhsTensorIndices the TensorIndexs of the Tensor on the LHS of the
@@ -1061,9 +1044,6 @@ SPECTRE_ALWAYS_INLINE KOKKOS_FUNCTION auto evaluate(
  * `double`, this can be called in device code (see `tenex::evaluate`). The
  * check that the LHS tensor uses the same generic index order where it appears
  * in the RHS expression is only done on the host.
- *
- * \note `LhsTensorIndices` must be passed by reference because non-type
- * template parameters cannot be class types until C++20.
  *
  * @tparam LhsTensorIndices the TensorIndexs of the Tensor on the LHS of the
  * tensor expression, e.g. `ti_a`, `ti_b`, `ti_c`
