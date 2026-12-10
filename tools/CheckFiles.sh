@@ -3,8 +3,11 @@
 # Distributed under the MIT License.
 # See LICENSE.txt for details.
 
-# This script can be invoked with the --test argument to run its unit
-# tests instead of checking the repository.
+# Run this script from the top level of the repository. Without arguments it
+# checks all files in the repository. Pass file paths, relative to the top
+# level or absolute, to check only those files; paths that don't exist are
+# skipped with a note on stderr. This script can also be invoked with the
+# --test argument to run its unit tests instead of checking the repository.
 
 # In addition to sourcing various helper functions, source the standard file
 # checks, i.e., the file checks that are performed in the git commit hook AND
@@ -142,6 +145,9 @@ check_cmakelists_for_extra_cxx_report() {
               && echo "$match should be removed from $file"
         done
     done
+    # The loop's status is that of the last test, which is false for a file
+    # that exists. Return success so that `bash -e` runs the remaining checks.
+    return 0
 }
 check_cmakelists_for_extra_cxx_test() {
     # This check relies on comparisons between different files, which makes
@@ -204,29 +210,79 @@ prevent_todo_comments_test() {
 }
 ci_checks+=(prevent_todo_comments)
 
+# Exclude files that are generated, out of our control, etc.
+exclusions=(
+    ! -path './.git'
+    ! -path './.git/*'
+    ! -path './build*'
+    ! -path './docs/*'
+    ! -path './external/*'
+    ! -path '*.idea/*'
+    ! -name '*.patch'
+    ! -name '*.pyc'
+    ! -path '*/__pycache__/*'
+    ! -path './tools/charm_module_patchs/*'
+    ! -name 'CircularOrbitCoeffs.cpp'
+    ! -name 'CircularOrbitConvertEffsource.cpp'
+    ! -name '*~'
+    ! -name 'AGENTS.local.md'
+    ! -name 'CLAUDE.local.md'
+    ! -name deploy_key.enc
+)
+
+# Print the files to check, separated by null characters: all files in the
+# repository, or only the files given as arguments
+select_files() {
+    local file start_points
+    if [ $# -eq 0 ] ; then
+        find . -type f "${exclusions[@]}" -print0
+        return
+    fi
+    # Make absolute paths relative and prefix the paths with './' so that the
+    # exclusions match them
+    start_points=()
+    for file in "$@" ; do
+        file="${file#"${PWD}"/}"
+        file="./${file#./}"
+        if [ -e "${file}" ] ; then
+            start_points+=("${file}")
+        else
+            echo "Skipping ${file#./}: no such file" >&2
+        fi
+    done
+    if [ ${#start_points[@]} -ne 0 ] ; then
+        find "${start_points[@]}" -maxdepth 0 -type f "${exclusions[@]}" \
+             -print0
+    fi
+}
+select_files_test() {
+    # failed is a global variable
+    local expected selected tempdir
+    trap 'rm -rf "${tempdir}"' EXIT
+    tempdir=$(mktemp -d)
+    pushd "${tempdir}" >/dev/null
+    mkdir src docs external
+    touch src/a.cpp docs/b.md external/c.cpp
+    selected=$(select_files src/a.cpp ./src/a.cpp "${PWD}/src/a.cpp" \
+                            docs/b.md external/c.cpp missing.cpp src \
+                   2>/dev/null | tr '\0' '\n')
+    expected=$'./src/a.cpp\n./src/a.cpp\n./src/a.cpp'
+    if [ "${selected}" != "${expected}" ] ; then
+        echo "select_files selected:"
+        echo "${selected}"
+        echo "instead of:"
+        echo "${expected}"
+        echo
+        failed=yes
+    fi
+    popd >/dev/null
+    rm -rf "${tempdir}"
+    trap - EXIT
+}
+
 if [ "$1" = --test ] ; then
-    run_tests "${ci_checks[@]}"
+    run_tests "${ci_checks[@]}" select_files
     exit 0
 fi
 
-# Exclude files that are generated, out of our control, etc.
-find . \
-     -type f \
-     ! -path './.git' \
-     ! -path './.git/*' \
-     ! -path './build*' \
-     ! -path './docs/*' \
-     ! -path './external/*' \
-     ! -path '*.idea/*' \
-     ! -name '*.patch' \
-     ! -name '*.pyc' \
-     ! -path '*/__pycache__/*' \
-     ! -path './tools/charm_module_patchs/*' \
-     ! -name 'CircularOrbitCoeffs.cpp' \
-     ! -name 'CircularOrbitConvertEffsource.cpp' \
-     ! -name '*~' \
-     ! -name 'AGENTS.local.md' \
-     ! -name 'CLAUDE.local.md' \
-     ! -name deploy_key.enc \
-     -print0 \
-        | run_checks "${standard_checks[@]}" "${ci_checks[@]}"
+select_files "$@" | run_checks "${standard_checks[@]}" "${ci_checks[@]}"
