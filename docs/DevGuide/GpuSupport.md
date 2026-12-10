@@ -55,6 +55,11 @@ following configuration options:
   `KOKKOS_FUNCTION` from `Utilities/Kokkos/KokkosMacros.hpp`. The annotation
   does nothing in builds without Kokkos, so no other changes are needed. This
   header only includes the Kokkos macros, so it can be included anywhere.
+  Annotate all overloads of a function that can run on the device, e.g. both
+  the `gsl::not_null` and the return-by-value overload, so callers don't have
+  to check which ones work on the device. The annotation documents that the
+  function can be called in Kokkos kernels, so don't repeat this in its
+  documentation.
 - Put code that uses Kokkos types, such as `Kokkos::View` or
   `Kokkos::parallel_for`, in a separate file named after its host counterpart
   with a `Kokkos` suffix, e.g. `VariablesKokkos.hpp`, and include
@@ -87,3 +92,38 @@ following configuration options:
   message. `DeviceMessage` supports strings, characters, integers,
   floating-point numbers, enums and `std::array`s of these, and prints values of
   other types as `<?>`.
+
+## Templates and host-only types
+
+nvcc compiles every instantiation of a `KOKKOS_FUNCTION` template for the
+device, also instantiations for types that only work on the host, such as
+`DataVector`, which are only ever called on the host. It warns when these call
+host functions ("calling a `__host__` function from a `__host__ __device__`
+function"). Silencing the warning with `SPECTRE_KOKKOS_DISABLE_EXEC_CHECK` also
+silences it for device code that calls a host-only instantiation by mistake.
+The type trait `tt::is_device_capable`
+(`Utilities/TypeTraits/IsDeviceCapable.hpp`) tells which types can be used on
+the device: by default the trivially copyable, non-polymorphic types such as
+`double` and `Tensor`s of `double`s, but not `DataVector` or
+`Tensor<DataVector>`.
+
+Make `KOKKOS_FUNCTION` templates that can be instantiated for host-only types
+device-callable in one of these ways, in order of preference:
+
+1. Define the template in a `.cpp` file and explicitly instantiate it, listing
+   the device types in `SPECTRE_DEVICE_AND_HOST_TYPES`. The device pass then
+   only compiles the device-capable instantiations, and nvcc checks them fully.
+   \code
+   // .hpp
+   template <typename DataType>
+   KOKKOS_FUNCTION void f(gsl::not_null<Scalar<DataType>*> result,
+                          const Scalar<DataType>& x);
+   // .cpp
+   GENERATE_INSTANTIATIONS(INSTANTIATE, SPECTRE_DEVICE_AND_HOST_TYPES(
+                                            (double), (double, DataVector)))
+   \endcode
+2. If the template must be defined in a header (e.g. because it takes a
+   callable or is used with many types), we are still deciding the proper
+   structure. No matter the end decision, is still good practice to use
+   `ASSERT_DEVICE_CAPABLE` at the beginning of functions that template on type
+   (it at least provides a loud runtime assert that the type is device-capable).

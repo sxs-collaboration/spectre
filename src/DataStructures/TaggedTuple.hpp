@@ -9,6 +9,7 @@
 #include <ostream>
 #include <stack>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "Utilities/ErrorHandling/Assert.hpp"
@@ -19,6 +20,7 @@
 #include "Utilities/PrintHelpers.hpp"
 #include "Utilities/SetNumberOfGridPoints.hpp"
 #include "Utilities/TMPL.hpp"
+#include "Utilities/TypeTraits/IsDeviceCapable.hpp"
 
 /// \cond
 namespace PUP {
@@ -802,6 +804,15 @@ struct SetNumberOfGridPointsImpls::SetNumberOfGridPointsImpl<
                  0)...);
   }
 };
+
+/// \cond
+// `TaggedTuple`s aren't trivially copyable for the same reason as `std::tuple`s
+// (see `Utilities/TypeTraits/IsDeviceCapable.hpp`), but their copy constructors
+// are trivial if those of their elements are
+template <typename... Tags>
+struct tt::is_device_capable<tuples::TaggedTuple<Tags...>>
+    : std::bool_constant<tt::are_device_capable_v<typename Tags::type...>> {};
+/// \endcond
 
 namespace std {
 template <typename... Tags>
