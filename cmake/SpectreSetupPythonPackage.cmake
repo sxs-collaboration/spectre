@@ -101,6 +101,9 @@ if (ENABLE_PYTHON)
   list(FILTER SPECTRE_PY_DEV_DEPS EXCLUDE REGEX "^#")
   list(REMOVE_ITEM SPECTRE_PY_DEPS "")
   list(REMOVE_ITEM SPECTRE_PY_DEV_DEPS "")
+  # The Python package doesn't include SimulationSupport because it is used for
+  # running simulations, not needed for reading data and postprocessing.
+  list(FILTER SPECTRE_PY_DEPS EXCLUDE REGEX "^SimulationSupport")
   list(JOIN SPECTRE_PY_DEPS "\n    " SPECTRE_PY_DEPS_OUTPUT)
   list(JOIN SPECTRE_PY_DEV_DEPS "\n    " SPECTRE_PY_DEV_DEPS_OUTPUT)
   configure_or_symlink_py_file(
