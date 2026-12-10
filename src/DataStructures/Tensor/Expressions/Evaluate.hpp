@@ -9,7 +9,10 @@
 #include <array>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <type_traits>
+#include <utility>
 
 #include "DataStructures/ComplexDataVector.hpp"
 #include "DataStructures/DataVector.hpp"
@@ -327,6 +330,112 @@ constexpr std::array<size_t, NumIndices> get_reordered_tensorindex_values(
   }
 }
 
+/// The values of the `TensorIndex`s in `TensorIndexList`
+template <typename TensorIndexList>
+struct TensorIndexValues;
+
+/// \cond
+template <typename... TensorIndices>
+struct TensorIndexValues<tmpl::list<TensorIndices...>> {
+  static constexpr std::array<size_t, sizeof...(TensorIndices)> value{
+      {TensorIndices::value...}};
+};
+/// \endcond
+
+/// The list of `TensorIndex`s with the values `Values`
+template <auto Values, typename Ints = std::make_index_sequence<Values.size()>>
+struct TensorIndexListFromValues;
+
+/// \cond
+template <auto Values, size_t... Ints>
+struct TensorIndexListFromValues<Values, std::index_sequence<Ints...>> {
+  using type = tmpl::list<TensorIndex<Values[Ints]>...>;
+};
+
+template <typename LhsSymmetry, typename... LhsTensorIndices, size_t... LhsInts>
+constexpr std::array<size_t, sizeof...(LhsTensorIndices)>
+reordered_lhs_tensorindex_values(
+    const std::index_sequence<LhsInts...>& /*lhs_ints*/) {
+  return get_reordered_tensorindex_values<LhsTensorIndices...>(
+      std::array<std::int32_t, sizeof...(LhsTensorIndices)>{
+          {tmpl::at_c<LhsSymmetry, LhsInts>::value...}});
+}
+/// \endcond
+
+/*!
+ * \ingroup TensorExpressionsGroup
+ * \brief Which components of a LHS tensor are evaluated from a RHS expression,
+ * and the multi-index of the RHS expression that each one is evaluated from
+ *
+ * \details `LhsTensorType` is the type of the LHS tensor (only its symmetry and
+ * indices are used, not its data type), `RhsExpression` is the type of the RHS
+ * expression and `LhsTensorIndices` are the generic indices of the LHS, e.g.
+ * the types of `ti::a` and `ti::b`.
+ *
+ * LHS components are not evaluated where a concrete time index is used for a
+ * spacetime index and the component is not the time component, or where a
+ * generic spatial index is used for a spacetime index and the component is a
+ * time component.
+ *
+ * Everything is computed at compile time.
+ */
+template <typename LhsTensorType, typename RhsExpression,
+          typename... LhsTensorIndices>
+struct LhsComponentMap {
+  /// The LHS generic indices in canonical order for the LHS symmetry
+  static constexpr std::array<size_t, sizeof...(LhsTensorIndices)>
+      reordered_tensorindex_values =
+          reordered_lhs_tensorindex_values<typename LhsTensorType::symmetry,
+                                           LhsTensorIndices...>(
+              std::make_index_sequence<sizeof...(LhsTensorIndices)>{});
+  using reordered_lhs_tensorindex_list =
+      typename TensorIndexListFromValues<reordered_tensorindex_values>::type;
+  /// The positions of the reordered LHS generic indices in the RHS
+  static constexpr std::array<size_t, RhsExpression::num_tensor_indices>
+      index_transformation = compute_tensorindex_transformation(
+          reordered_tensorindex_values,
+          TensorIndexValues<typename RhsExpression::args_list>::value);
+  /// Positions of indices in the LHS tensor where generic spatial indices are
+  /// used for spacetime indices
+  static constexpr auto lhs_spatial_spacetime_index_positions =
+      get_spatial_spacetime_index_positions<typename LhsTensorType::index_list,
+                                            reordered_lhs_tensorindex_list>();
+  /// Positions of indices in the RHS expression where generic spatial indices
+  /// are used for spacetime indices
+  static constexpr auto rhs_spatial_spacetime_index_positions =
+      get_spatial_spacetime_index_positions<
+          typename RhsExpression::index_list,
+          typename RhsExpression::args_list>();
+  /// Positions of indices in the LHS tensor where concrete time indices are
+  /// used
+  static constexpr auto lhs_time_index_positions =
+      get_time_index_positions<reordered_lhs_tensorindex_list>();
+
+  /// Whether the LHS component with storage index `storage_index` is evaluated
+  static constexpr bool is_evaluated(const size_t storage_index) {
+    return is_evaluated_lhs_multi_index(
+        LhsTensorType::structure::get_canonical_tensor_index(storage_index),
+        lhs_spatial_spacetime_index_positions, lhs_time_index_positions);
+  }
+
+  /// The multi-index of the RHS expression that the evaluated LHS component
+  /// with storage index `storage_index` is computed from
+  static constexpr std::array<size_t, RhsExpression::num_tensor_indices>
+  rhs_multi_index(const size_t storage_index) {
+    auto lhs_multi_index =
+        LhsTensorType::structure::get_canonical_tensor_index(storage_index);
+    for (size_t j = 0; j < lhs_spatial_spacetime_index_positions.size(); j++) {
+      gsl::at(lhs_multi_index,
+              gsl::at(lhs_spatial_spacetime_index_positions, j)) -= 1;
+    }
+    auto result = transform_multi_index(lhs_multi_index, index_transformation);
+    for (size_t j = 0; j < rhs_spatial_spacetime_index_positions.size(); j++) {
+      gsl::at(result, gsl::at(rhs_spatial_spacetime_index_positions, j)) += 1;
+    }
+    return result;
+  }
+};
+
 /*!
  * \ingroup TensorExpressionsGroup
  * \brief Compile-time checks that the RHS expression `RhsExpression` can be
@@ -414,6 +523,24 @@ constexpr void assert_valid_evaluation() {
       "height_relative_to_closest_tensor_leaf_in_subtree.");
 }
 
+/// The type of the tensor that `tenex::evaluate<LhsTensorIndices...>(rhs)`
+/// returns
+template <typename RhsExpression, typename... LhsTensorIndices>
+struct EvaluatedTensor {
+ private:
+  // Stores (potentially reordered) symmetry and indices needed for constructing
+  // the LHS tensor, with index order specified by LhsTensorIndices
+  using lhs_tensor_symm_and_indices = LhsTensorSymmAndIndices<
+      typename RhsExpression::args_list, tmpl::list<LhsTensorIndices...>,
+      typename RhsExpression::symmetry, typename RhsExpression::index_list>;
+
+ public:
+  using type =
+      Tensor<typename RhsExpression::type,
+             typename lhs_tensor_symm_and_indices::symmetry,
+             typename lhs_tensor_symm_and_indices::tensorindextype_list>;
+};
+
 /*!
  * \ingroup TensorExpressionsGroup
  * \brief Evaluate subtrees of the RHS expression or the RHS expression as a
@@ -457,20 +584,13 @@ constexpr void assert_valid_evaluation() {
 template <bool EvaluateSubtrees, typename... LhsTensorIndices,
           typename LhsDataType, typename LhsSymmetry, typename LhsIndexList,
           typename Derived, typename RhsDataType, typename RhsSymmetry,
-          typename RhsIndexList, typename... RhsTensorIndices,
-          size_t... LhsInts>
+          typename RhsIndexList, typename... RhsTensorIndices>
 void evaluate_impl(
     const gsl::not_null<Tensor<LhsDataType, LhsSymmetry, LhsIndexList>*>
         lhs_tensor,
     const TensorExpression<Derived, RhsDataType, RhsSymmetry, RhsIndexList,
                            tmpl::list<RhsTensorIndices...>>&
-        rhs_tensorexpression,
-    const std::index_sequence<LhsInts...>& /*lhs_ints*/) {
-  constexpr size_t num_lhs_indices = sizeof...(LhsTensorIndices);
-  constexpr size_t num_rhs_indices = sizeof...(RhsTensorIndices);
-
-  using rhs_tensorindex_list = tmpl::list<RhsTensorIndices...>;
-
+        rhs_tensorexpression) {
   using lhs_tensor_type = typename std::decay_t<decltype(*lhs_tensor)>;
   using rhs_expression_type =
       typename std::decay_t<decltype(~rhs_tensorexpression)>;
@@ -493,51 +613,11 @@ void evaluate_impl(
     }
   }
 
-  constexpr std::array<std::int32_t, num_lhs_indices> lhs_symmetry = {
-      {tmpl::at_c<LhsSymmetry, LhsInts>::value...}};
-  constexpr std::array<size_t, num_lhs_indices> reordered_tensorindex_values =
-      get_reordered_tensorindex_values<LhsTensorIndices...>(lhs_symmetry);
-  using reordered_lhs_tensorindex_list =
-      tmpl::list<TensorIndex<reordered_tensorindex_values[LhsInts]>...>;
-
-  constexpr std::array<size_t, num_rhs_indices> index_transformation =
-      compute_tensorindex_transformation<num_lhs_indices, num_rhs_indices>(
-          reordered_tensorindex_values, {{RhsTensorIndices::value...}});
-
-  // positions of indices in LHS tensor where generic spatial indices are used
-  // for spacetime indices
-  constexpr auto lhs_spatial_spacetime_index_positions =
-      get_spatial_spacetime_index_positions<LhsIndexList,
-                                            reordered_lhs_tensorindex_list>();
-  // positions of indices in RHS tensor where generic spatial indices are used
-  // for spacetime indices
-  constexpr auto rhs_spatial_spacetime_index_positions =
-      get_spatial_spacetime_index_positions<RhsIndexList,
-                                            rhs_tensorindex_list>();
-
-  // positions of indices in LHS tensor where concrete time indices are used
-  constexpr auto lhs_time_index_positions =
-      get_time_index_positions<reordered_lhs_tensorindex_list>();
-
+  using component_map = LhsComponentMap<lhs_tensor_type, rhs_expression_type,
+                                        LhsTensorIndices...>;
   for (size_t i = 0; i < lhs_tensor_type::size(); i++) {
-    auto lhs_multi_index =
-        lhs_tensor_type::structure::get_canonical_tensor_index(i);
-    if (is_evaluated_lhs_multi_index(lhs_multi_index,
-                                     lhs_spatial_spacetime_index_positions,
-                                     lhs_time_index_positions)) {
-      for (size_t j = 0; j < lhs_spatial_spacetime_index_positions.size();
-           j++) {
-        gsl::at(lhs_multi_index,
-                gsl::at(lhs_spatial_spacetime_index_positions, j)) -= 1;
-      }
-      auto rhs_multi_index =
-          transform_multi_index(lhs_multi_index, index_transformation);
-      for (size_t j = 0; j < rhs_spatial_spacetime_index_positions.size();
-           j++) {
-        gsl::at(rhs_multi_index,
-                gsl::at(rhs_spatial_spacetime_index_positions, j)) += 1;
-      }
-
+    if (component_map::is_evaluated(i)) {
+      const auto rhs_multi_index = component_map::rhs_multi_index(i);
       // The expression will either be evaluated as one whole expression
       // or it will be split up into subtrees that are evaluated one at a time.
       // See the section on splitting in the documentation for the
@@ -714,8 +794,7 @@ void evaluate(
       rhs_expression_type::primary_subtree_contains_primary_start;
   detail::evaluate_impl<evaluate_subtrees,
                         std::decay_t<decltype(LhsTensorIndices)>...>(
-      lhs_tensor, rhs_tensorexpression,
-      std::make_index_sequence<sizeof...(LhsTensorIndices)>{});
+      lhs_tensor, rhs_tensorexpression);
 }
 
 /// @{
@@ -810,22 +889,8 @@ void evaluate(
 template <auto&... LhsTensorIndices, typename RhsTE,
           Requires<std::is_base_of_v<Expression, RhsTE>> = nullptr>
 auto evaluate(const RhsTE& rhs_tensorexpression) {
-  using lhs_tensorindex_list =
-      tmpl::list<std::decay_t<decltype(LhsTensorIndices)>...>;
-  using rhs_tensorindex_list = typename RhsTE::args_list;
-  using rhs_symmetry = typename RhsTE::symmetry;
-  using rhs_tensorindextype_list = typename RhsTE::index_list;
-
-  // Stores (potentially reordered) symmetry and indices needed for constructing
-  // the LHS tensor, with index order specified by LhsTensorIndices
-  using lhs_tensor_symm_and_indices =
-      LhsTensorSymmAndIndices<rhs_tensorindex_list, lhs_tensorindex_list,
-                              rhs_symmetry, rhs_tensorindextype_list>;
-
-  Tensor<typename RhsTE::type, typename lhs_tensor_symm_and_indices::symmetry,
-         typename lhs_tensor_symm_and_indices::tensorindextype_list>
-      lhs_tensor{};
-
+  typename detail::EvaluatedTensor<
+      RhsTE, std::decay_t<decltype(LhsTensorIndices)>...>::type lhs_tensor{};
   evaluate<LhsTensorIndices...>(make_not_null(&lhs_tensor),
                                 rhs_tensorexpression);
   return lhs_tensor;
@@ -889,7 +954,7 @@ void update(
           lhs_tensor);
 
   detail::evaluate_impl<false, std::decay_t<decltype(LhsTensorIndices)>...>(
-      lhs_tensor, rhs_tensorexpression,
-      std::make_index_sequence<sizeof...(LhsTensorIndices)>{});
+      lhs_tensor, rhs_tensorexpression);
 }
+
 }  // namespace tenex
