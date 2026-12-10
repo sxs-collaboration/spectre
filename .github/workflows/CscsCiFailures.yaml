@@ -2,9 +2,7 @@
 # See LICENSE.txt for details.
 
 # Report failures of the CSCS CI pipelines on `develop` (see
-# `.cscs-ci/README.md`). They report to GitHub only as commit statuses, which
-# don't notify anyone. So comment on the pull request that was merged, unless
-# the pipeline already failed before it.
+# `.cscs-ci/README.md`) as comments on the corresponding pull request.
 name: CSCS CI failures
 
 on: status
@@ -14,9 +12,10 @@ permissions:
 
 jobs:
   report:
+    # Report only "failure" events. "error" events are cancellations.
     if: >-
       startsWith(github.event.context, 'cscs/')
-      && (github.event.state == 'failure' || github.event.state == 'error')
+      && github.event.state == 'failure'
       && contains(github.event.branches.*.name, 'develop')
     runs-on: ubuntu-latest
     steps:
@@ -31,7 +30,7 @@ jobs:
           PARENT=$(gh api "repos/$GH_REPO/commits/$SHA" --jq '.parents[0].sha')
           PARENT_STATE=$(gh api "repos/$GH_REPO/commits/$PARENT/statuses" \
             --jq "map(select(.context == \"$CONTEXT\"))[0].state // empty")
-          if [[ "$PARENT_STATE" == failure || "$PARENT_STATE" == error ]]; then
+          if [[ "$PARENT_STATE" == failure ]]; then
             echo "$CONTEXT already failed on $PARENT, not reporting again."
             exit 0
           fi
