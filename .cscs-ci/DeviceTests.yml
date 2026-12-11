@@ -8,6 +8,9 @@ include:
   - remote: 'https://gitlab.com/cscs-ci/recipes/-/raw/master/templates/v2/.ci-ext.yml'
 
 workflow:
+  # Test every merge, so a failure points to one pull request
+  auto_cancel:
+    on_new_commit: none
   rules:
     - if: $CSCS_CI_FORCE_RUN
     - if: $CI_COMMIT_REF_NAME == "develop"
