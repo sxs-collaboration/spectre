@@ -78,14 +78,12 @@ following configuration options:
   copy (e.g. a host-accessible view), before measuring time, or to synchronize
   several execution space instances. In the latter case fence only the instance
   that needs it, e.g. `exec.fence()`.
-- Test device code by comparing against its host counterpart. The tests run on
-  the host backend in CI, which has no GPUs. Name the test files with a
-  `Kokkos` suffix as well, e.g. `Test_VariablesKokkos.cpp`. Tag every test case
-  that runs Kokkos code with `[Kokkos]`, so `ctest -L kokkos` runs all of them,
-  e.g. on a machine with a GPU. This includes test cases in other files that
-  also run some of their checks in a Kokkos kernel, e.g. in `Test_Trace.cpp`.
-  The `kokkos-tests` target builds these tests, and they run on a GPU on CI (see
-  `.cscs-ci/DeviceTests.yml`).
+- Test device code by comparing against its host counterpart, e.g. with
+  `TestHelpers::check_on_device`. Calling a return-by-value overload also tests
+  the `gsl::not_null` overload it calls. Name the test files with a `Kokkos`
+  suffix as well, e.g. `Test_VariablesKokkos.cpp`. Tag every test case that runs
+  Kokkos code with `[Kokkos]`. The `kokkos-tests` target builds these tests and
+  CI runs them on a GPU (see `.cscs-ci/DeviceTests.yml`).
 - `ASSERT` and `ERROR` work in device code. On the device the message is
   streamed into a `DeviceMessage` (`Utilities/ErrorHandling/DeviceMessage.hpp`)
   and passed to `Kokkos::abort`. Only the first failing GPU thread prints its

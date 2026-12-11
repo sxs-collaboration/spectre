@@ -66,7 +66,7 @@ void test_trace(const gsl::not_null<std::mt19937*> generator) {
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.EagerMath.Kokkos",
-                  "[Unit][DataStructures]") {
+                  "[Unit][DataStructures][Kokkos]") {
   MAKE_GENERATOR(generator);
   test_dot_product(make_not_null(&generator));
   test_raise_or_lower_index(make_not_null(&generator));
