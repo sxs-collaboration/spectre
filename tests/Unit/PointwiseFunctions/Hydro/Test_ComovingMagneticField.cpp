@@ -116,7 +116,7 @@ void consistency_check(const DataType& used_for_size) {
 namespace hydro {
 
 SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.ComovingMagneticField",
-                  "[Unit][Hydro][Kokkos]") {
+                  "[Unit][Hydro]") {
   const pypp::SetupLocalPythonEnvironment local_python_env(
       "PointwiseFunctions/Hydro/");
   const DataVector used_for_size(5);

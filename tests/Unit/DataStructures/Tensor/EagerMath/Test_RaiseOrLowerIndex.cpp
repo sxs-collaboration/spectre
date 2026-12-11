@@ -50,7 +50,7 @@ void test_raise_or_lower(const DataType& used_for_size) {
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.Tensor.EagerMath.RaiseOrLowerIndex",
-                  "[DataStructures][Unit][Kokkos]") {
+                  "[DataStructures][Unit]") {
   const pypp::SetupLocalPythonEnvironment local_python_env(
       "DataStructures/Tensor/EagerMath/");
 

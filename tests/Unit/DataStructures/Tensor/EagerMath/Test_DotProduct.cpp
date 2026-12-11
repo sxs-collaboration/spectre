@@ -109,7 +109,7 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.EagerMath.EuclideanDotProduct",
 }
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.EagerMath.DotProduct",
-                  "[DataStructures][Unit][Kokkos]") {
+                  "[DataStructures][Unit]") {
   // Check for DataVectors
   {
     const size_t npts = 5;
