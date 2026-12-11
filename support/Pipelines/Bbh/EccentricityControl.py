@@ -62,9 +62,9 @@ def eccentricity_control(
     evolution of the inspiral is carried out at a lower resolution. When the
     eccentricity has reached values below an absolute tolerance, the fine
     stage starts: the resolution is increased and the procedure is repeated.
-    When eccentricity falls below an absolute tolerance tolerance (which may
-    differ from the one used for the rough stage) eccentricity control is
-    completed and the evolution of the inspiral is continued.
+    When eccentricity falls below an absolute tolerance (which may differ from
+    the one used for the rough stage) eccentricity control is completed and the
+    evolution of the inspiral is continued.
 
     This function does the following:
 
@@ -130,14 +130,6 @@ def eccentricity_control(
             inspiral_input_file
         )
     evolution_lev = inspiral_metadata["Lev"]
-    assert (
-        evolution_lev == target_params["RoughEccCtrlLev"]
-        or evolution_lev == target_params["EvolutionLev"]
-    ), (
-        "Cannot determine the stage of eccentricity control: the evolution lev"
-        " of the previous run matches neither the rought nor the fine stage"
-        " evolution lev."
-    )
 
     # Find the current eccentricity and determine new parameters to put into
     # generate-id
@@ -178,7 +170,7 @@ def eccentricity_control(
     # Otherwise if we are on the rough stage of eccentricity reduction and the
     # eccentricity is below the rough threshold we promote to the fine stage
     if (
-        evolution_lev == target_params["RoughEccCtrlLev"]
+        evolution_lev < target_params["EvolutionLev"]
         and abs(ecc_params["Eccentricity"] - target_params["Eccentricity"])
         <= target_params["RoughEccentricityAbsoluteTolerance"]
     ):
@@ -244,6 +236,15 @@ def eccentricity_control(
         "Evolve the initial data after generation to continue eccentricity "
         "control. You can disable this to generate only the new initial data "
         "if you want to manually start the next inspiral."
+    ),
+)
+@click.option(
+    "--inspiral-input-file",
+    "inspiral_input_file_path",
+    required=True,
+    help=(
+        "Input file for with the parameters used for the run to extract"
+        " eccentricity from."
     ),
 )
 @scheduler_options

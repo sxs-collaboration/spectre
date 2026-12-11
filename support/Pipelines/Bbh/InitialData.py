@@ -39,7 +39,6 @@ TargetParams = Literal[
     "NumOrbits",
     "TimeToMerger",
     "EvolutionLev",
-    "RoughEccCtrlLev",
 ]
 
 DEFAULT_TARGET_PARAMS: Dict[TargetParams, float] = {
@@ -321,18 +320,14 @@ def generate_id(
             target_params["Eccentricity"] is not None
         ), "For eccentricity control the target eccentricity must be set."
 
-    # We set the evolution lev, if it is not provided from the arguments of the
-    # function. If evolution has to be performed, it is set to the target
-    # parameter for final evolution (EvolutionLev), otherwise to the arbitrary
-    # value 1, since later it will be ignored.
-    if evolution_lev is None:
-        if evolve:
-            assert (
-                "EvolutionLev" in target_params
-            ), "For evolution, the evolution lev must be set."
-            evolution_lev = target_params["EvolutionLev"]
-        else:
-            evolution_lev = 1
+    # If evolution has to be perofmed and the evolution lev is not provided from
+    # the argument of the function, we set it to the target paramenter for final
+    # evolution (EvolutionLev).
+    if evolve and evolution_lev is None:
+        assert (
+            "EvolutionLev" in target_params
+        ), "For evolution, the evolution lev must be set."
+        evolution_lev = target_params["EvolutionLev"]
 
     # This is an empirical factor based on an equal-mass non-spinning case, in
     # which ~0.41 conformal masses result in ~0.5 horizon masses.
@@ -621,11 +616,17 @@ def generate_id_command(
 ):
     if rough_ecc_ctrl_lev is None:
         rough_ecc_ctrl_lev = evolution_lev
-    elif rough_ecc_ctrl_lev > evolution_lev:
-        raise click.BadParameter(
-            "--rough-ecc_ctrl_lev has to be smaller than --lev /"
-            " --evolution-lev"
-        )
+    else:
+        if not kwargs["eccentricity_control"]:
+            raise click.UsageError(
+                "--rough-ecc-ctrl-lev can be provided only together with "
+                "--eccentricity-control"
+            )
+        if rough_ecc_ctrl_lev > evolution_lev:
+            raise click.BadParameter(
+                "--rough-ecc-ctrl-lev has to be smaller than --lev /"
+                " --evolution-lev"
+            )
     _rich_traceback_guard = True  # Hide traceback until here
     target_params = {
         "MassRatio": mass_ratio,
@@ -642,7 +643,6 @@ def generate_id_command(
         "CenterOfMass": [0.0, 0.0, 0.0],
         "AdmLinearMomentum": [0.0, 0.0, 0.0],
         "EvolutionLev": evolution_lev,
-        "RoughEccCtrlLev": rough_ecc_ctrl_lev,
     }
     if kwargs["eccentricity_control"]:
         # Only circular orbits are currently supported for eccentricity control,

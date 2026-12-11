@@ -170,7 +170,6 @@ class TestInitialData(unittest.TestCase):
                 "NumOrbits": None,
                 "TimeToMerger": None,
                 "EvolutionLev": 1,
-                "RoughEccCtrlLev": 1,
             },
         )
         self.assertEqual(

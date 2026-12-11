@@ -86,7 +86,6 @@ class TestEccentricityControl(unittest.TestCase):
                 "RoughEccentricityAbsoluteTolerance": 1e-3,
                 "EccentricityAbsoluteTolerance": 7e-4,
                 "EvolutionLev": 1,
-                "RoughEccCtrlLev": -1,
             },
             "Next": {
                 "With": {
