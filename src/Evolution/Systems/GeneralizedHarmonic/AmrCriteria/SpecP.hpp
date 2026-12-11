@@ -47,22 +47,41 @@ namespace gh::AmrCriteria {
  * by `Filters::Filter::number_of_filtered_modes`. From the remaining,
  * unfiltered modes of each group, `PowerMonitors::relative_truncation_error`
  * computes the truncation error \f$E\f$ of the current expansion as well as
- * the truncation error \f$E^-\f$ given by one fewer mode. Each direction of
- * each element is then:
+ * the truncation error \f$E^-\f$ given by one fewer mode.
  *
- * - p-refined if \f$E\f$ of either group is larger than
- *   `RelativeTruncationTarget`,
- * - p-coarsened if \f$10^{0.1} E^-\f$ of both groups is at most
- *   `RelativeTruncationTarget`,
- * - left unchanged otherwise.
+ * The highest unfiltered modes can stop converging. The number
+ * of these pile-up modes \f$\mathcal{P}\f$ is given by
+ * `PowerMonitors::spec_convergence_rate_and_number_of_pile_up_modes`.
  *
- * This is the truncation error part of the p-refinement criterion of
- * \cite Szilagyi2014fna as implemented by SpEC's `ChangeSpectralGrid`. The
- * following parts of that criterion are not implemented yet: the limits from
- * pile-up modes and from the projected constraints, the adjustment of the
- * target, and the waiting times after a change. Only meshes with Legendre or
- * Chebyshev bases and the filters `Filters::Hypercube` and `Filters::None` are
- * supported so far.
+ * A mode is added in a direction (p-refinement) if **both** of these hold:
+ *
+ * - The truncation error is too large: \f$E\f$ is larger than
+ *   `RelativeTruncationTarget`.
+ * - There aren't too many pile-up modes: \f$\mathcal{P}\f$ is at most
+ *   `MaxPileUpModes` minus 1.5, or at most 1 if that is larger. The buffer of
+ *   1.5 keeps the new mode from being removed again as a pile-up mode.
+ *
+ * A mode is removed in a direction (p-coarsening) if **either** of these hold:
+ *
+ * - The mode is not needed: \f$10^{0.1} E^-\f$ is at most
+ *   `RelativeTruncationTarget`.
+ * - There are too many pile-up modes: \f$\mathcal{P}\f$ is larger than
+ *   `MaxPileUpModes`. The only exception is a direction where both
+ *   \f$\mathcal{P} - 1.1\f$ is at most `MaxPileUpModes` and \f$E^-\f$ is at
+ *   least `RelativeTruncationTarget`: with one less mode it would no longer
+ *   have too many pile-up modes, but its truncation error would be too large,
+ *   so the mode would be wanted back.
+ *
+ * The conditions for adding and for removing a mode exclude each other. If
+ * neither holds, the direction is left unchanged.
+ *
+ * These are the truncation error and pile-up parts of the p-refinement
+ * criterion of \cite Szilagyi2014fna as implemented by SpEC's
+ * `ChangeSpectralGrid` with `ForceDropPileUpModes`. The following parts of
+ * that criterion are not implemented yet: the limits from the projected
+ * constraints, the adjustment of the target, and the waiting times after a
+ * change. Only meshes with Legendre or Chebyshev bases and the filters
+ * `Filters::Hypercube` and `Filters::None` are supported so far.
  *
  * \note The truncation error differs from SpEC's where the unfiltered modes
  * reach roundoff: `PowerMonitors::relative_truncation_error` ignores modes
@@ -78,7 +97,15 @@ class SpecP : public amr::Criterion {
         "The target relative truncation error."};
   };
 
-  using options = tmpl::list<RelativeTruncationTarget>;
+  struct MaxPileUpModes {
+    using type = double;
+    static type lower_bound() { return 0.0; }
+    static constexpr Options::String help = {
+        "The maximum number of pile-up modes. SpEC uses 3 for binary black "
+        "holes."};
+  };
+
+  using options = tmpl::list<RelativeTruncationTarget, MaxPileUpModes>;
 
   static constexpr Options::String help = {
       "Refine the grid towards the target truncation error of the generalized "
@@ -86,7 +113,7 @@ class SpecP : public amr::Criterion {
 
   SpecP() = default;
 
-  explicit SpecP(double relative_truncation_target);
+  SpecP(double relative_truncation_target, double max_pile_up_modes);
 
   /// \cond
   explicit SpecP(CkMigrateMessage* msg);
@@ -129,5 +156,6 @@ class SpecP : public amr::Criterion {
 
   double relative_truncation_target_{
       std::numeric_limits<double>::signaling_NaN()};
+  double max_pile_up_modes_{std::numeric_limits<double>::signaling_NaN()};
 };
 }  // namespace gh::AmrCriteria
