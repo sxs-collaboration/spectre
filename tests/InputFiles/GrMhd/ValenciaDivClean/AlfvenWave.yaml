@@ -114,6 +114,7 @@ SpatialDiscretization:
       - None:
           BlocksToFilter: All
     OnlyDgBlocksAndGroups: [Brick]
+    NumberOfSubcellPoints: Auto
     Subcell:
       TroubledCellIndicator:
         PerssonTci:
