@@ -4,10 +4,10 @@
 Executable: EvolveValenciaDivClean
 Testing:
   Check: parse;execute
-  Timeout: 180
+  Timeout: 30
 ExpectedOutput:
-  - AlfvenWave-2period-p9Volume0.h5
-  - AlfvenWave-2period-p9Reductions.h5
+  - AlfvenWave-quarterperiod-p9Volume0.h5
+  - AlfvenWave-quarterperiod-p9Reductions.h5
 
 ---
 
@@ -18,8 +18,14 @@ Parallelization:
 ResourceInfo:
   AvoidGlobalProc0: False
 
+# With rho=p=B0=B1=1 and gamma=4/3, grmhd::Solutions::AlfvenWave gives
+# v_A^2 = 2 / (7 + sqrt(45)). For k=2*pi the period is
+# T = 1/v_A = sqrt((7 + 3*sqrt(5))/2) = 2.618033988749895.
+# Evolve for T/4 to exercise the periodic DG evolution and div(TildeB)
+# observations at nonzero time without the cost of a two-period accuracy run.
 Evolution:
   InitialTime: 0.0
+  # T/4096, ramping up to at most T/512 with the step choosers below.
   InitialTimeStep: &initial_time_step 0.00063916845428464231
   InitialSlabSize: *initial_time_step
   MinimumTimeStep: 1e-7
@@ -46,10 +52,8 @@ InitialData: &InitialData
     BkgdMagneticField: [1.0, 0.0, 0.0]
     WaveMagneticField: [0.0, 1.0, 0.0]
 
-EquationOfState:
+EquationOfState: FromInitialData
 
-
-  FromInitialData
 # Fixed Minkowski, unit periodic box. Length unit L_box=1; c=1; time in L_box/c.
 DomainCreator:
   Brick:
@@ -62,8 +66,6 @@ DomainCreator:
     BoundaryConditions: [Periodic, Periodic, Periodic]
 
 VariableFixing:
-
-
   FixConservatives:
     Enable: False # Only needed when not using Kastaun for recovery
     CutoffD: &CutoffD 1.1e-15
@@ -158,16 +160,16 @@ EventsAndTriggersAtSlabs:
                 SafetyFactor: 0.25
             - LimitIncrease:
                 Factor: 1.5
-            - Maximum: 0.0051133476342771385
+            - Maximum: 0.0051133476342771385 # T/512
             - StepToTimes:
                 Times:
                   EvenlySpaced:
-                    Interval: 0.16362712429686843
+                    Interval: &reduction_interval 0.16362712429686843 # T/16
                     Offset: 0.0
   - Trigger:
       Times:
         EvenlySpaced:
-          Interval: 0.16362712429686843
+          Interval: *reduction_interval
           Offset: 0.0
     Events:
       - ObserveTimeStep:
@@ -254,7 +256,7 @@ EventsAndTriggersAtSlabs:
   - Trigger:
       Times:
         EvenlySpaced:
-          Interval: 0.65450849718747373
+          Interval: &final_time 0.65450849718747373 # T/4
           Offset: 0.0
     Events:
       - ObserveFields:
@@ -287,15 +289,15 @@ EventsAndTriggersAtSlabs:
   - Trigger:
       TimeCompares:
         Comparison: GreaterThanOrEqualTo
-        Value: 5.2360679774997898
+        Value: *final_time
     Events:
       - Completion
 
 EventsAndTriggersAtSteps:
 
 Observers:
-  VolumeFileName: "AlfvenWave-2period-p9Volume"
-  ReductionFileName: "AlfvenWave-2period-p9Reductions"
+  VolumeFileName: "AlfvenWave-quarterperiod-p9Volume"
+  ReductionFileName: "AlfvenWave-quarterperiod-p9Reductions"
 
 EventsAndDenseTriggers:
 
