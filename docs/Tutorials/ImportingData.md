@@ -21,6 +21,30 @@ features:
   smooth (but constraint-violating) data for moving-puncture codes.
 - Points outside the domain are filled with NaN, unless you request an error.
 
+## Installing the Python package
+
+The command line and Python interfaces below are part of SpECTRE's Python
+package. Every SpECTRE
+[release](https://github.com/sxs-collaboration/spectre/releases) includes the
+Python package as a precompiled wheel, so you don't need to compile the code
+yourself. You can just install it in a [Python
+venv](https://packaging.python.org/en/latest/guides/installing-using-pip-and-virtual-environments/#creating-a-virtual-environment):
+
+```sh
+# The latest release, or set VERSION to the release you want
+VERSION=$(curl -sI \
+  https://github.com/sxs-collaboration/spectre/releases/latest \
+  | grep -i '^location:' | sed 's|.*/tag/v||' | tr -d '\r')
+pip install "spectre==$VERSION" --find-links \
+  https://github.com/sxs-collaboration/spectre/releases/expanded_assets/v$VERSION
+```
+
+Specify the version explicitly so you don't accidentally install the `spectre`
+package from PyPI, which is unrelated to our code.
+
+Alternatively, compile the Python bindings yourself (see
+\ref spectre_using_python).
+
 ## Command line
 
 The `spectre interpolate-to-points` command interpolates to points listed on the

@@ -15,8 +15,7 @@
 # all other dependencies statically. Where the AlmaLinux packages don't provide
 # static libraries (or are too old) we build them from source. Our build system
 # fetches the remaining dependencies (SPECTRE_FETCH_MISSING_DEPS).
-FROM quay.io/pypa/manylinux_2_28:2026.11.14-1 AS deploy_static_execs_and_libs
-ARG TARGETARCH
+FROM quay.io/pypa/manylinux_2_28:2026.11.14-1 AS manylinux
 ARG PARALLEL_MAKE_ARG=-j4
 
 RUN dnf install -y dnf-plugins-core \
@@ -26,25 +25,27 @@ RUN dnf install -y dnf-plugins-core \
 
 WORKDIR /sxscollaboration
 
+# Build both static and shared libraries, which the static executables and the
+# Python wheels need, respectively.
 # - Boost
 RUN curl -fsSL https://archives.boost.io/release/1.83.0/source/boost_1_83_0.tar.gz \
         | tar xz \
     && cd boost_1_83_0 \
     && ./bootstrap.sh --with-libraries=program_options --prefix=/usr/local \
-    && ./b2 ${PARALLEL_MAKE_ARG} cxxstd=20 variant=release link=static \
+    && ./b2 ${PARALLEL_MAKE_ARG} cxxstd=20 variant=release link=static,shared \
         cxxflags=-fPIC install \
     && cd .. && rm -rf boost_1_83_0
 # - GSL
 RUN curl -fsSL https://ftp.gnu.org/gnu/gsl/gsl-2.8.tar.gz | tar xz \
     && cd gsl-2.8 \
-    && ./configure --prefix=/usr/local --disable-shared --with-pic \
+    && ./configure --prefix=/usr/local --with-pic \
     && make ${PARALLEL_MAKE_ARG} && make install \
     && cd .. && rm -rf gsl-2.8
 # - HDF5
 RUN curl -fsSL https://github.com/HDFGroup/hdf5/releases/download/hdf5_1.14.6/hdf5-1.14.6.tar.gz \
         | tar xz \
     && cd hdf5-1.14.6 \
-    && ./configure --prefix=/usr/local --disable-shared --with-pic \
+    && ./configure --prefix=/usr/local --with-pic \
         --with-zlib --disable-tests --disable-tools \
     && make ${PARALLEL_MAKE_ARG} && make install \
     && cd .. && rm -rf hdf5-1.14.6
@@ -79,6 +80,9 @@ COPY . spectre/
 #   hide the symbols of the static libraries so they can't clash with the
 #   libraries of the program that loads the exporter (e.g. its own HDF5), and
 #   strip the library to reduce its size.
+FROM manylinux AS deploy_static_execs_and_libs
+ARG TARGETARCH
+ARG PARALLEL_MAKE_ARG=-j4
 RUN if [ "$TARGETARCH" = "arm64" ]; then \
       ARCH_ARGS="-D OVERRIDE_ARCH=armv8.2-a \
         -D CMAKE_CXX_FLAGS=-Wno-psabi -D CMAKE_C_FLAGS=-Wno-psabi"; \
@@ -114,3 +118,49 @@ RUN if [ "$TARGETARCH" = "arm64" ]; then \
     && make ${PARALLEL_MAKE_ARG} module_All \
     && make -j1 CharacteristicExtract PreprocessCceWorldtube \
     WriteCceWorldtubeCoordsToFile BundledExporter
+
+# Build Python wheels.
+#
+# - The architecture-specific settings are the same as above.
+# - We build with shared libraries and bundle them with `auditwheel`.
+# - When switching Python versions we only reconfigure, so only the Python
+#   modules get rebuilt. Use `-U` to unset any cached CMake variables that might
+#   have been set for the previous Python version.
+FROM manylinux AS deploy_python_wheels
+ARG TARGETARCH
+ARG PARALLEL_MAKE_ARG=-j4
+ARG PYTHON_VERSIONS="cp310 cp311 cp312 cp313 cp314"
+RUN if [ "$TARGETARCH" = "arm64" ]; then \
+      ARCH_ARGS="-D OVERRIDE_ARCH=armv8.2-a \
+        -D CMAKE_CXX_FLAGS=-Wno-psabi -D CMAKE_C_FLAGS=-Wno-psabi"; \
+    else \
+      ARCH_ARGS="-D OVERRIDE_ARCH=haswell"; \
+    fi \
+    && mkdir spectre/build && cd spectre/build \
+    && for PY in ${PYTHON_VERSIONS}; do \
+      PYTHON=/opt/python/${PY}-${PY}/bin/python \
+      && ${PYTHON} -m pip install pybind11 wheel \
+      && cmake \
+      -U "*Python*" -U "*pybind11*" -U "PYBIND11*" \
+      -D Python_EXECUTABLE=${PYTHON} \
+      -D CMAKE_BUILD_TYPE=Release \
+      -D DEBUG_SYMBOLS=OFF \
+      -D BUILD_TESTING=OFF \
+      -D BOOTSTRAP_PY_DEPS=OFF \
+      -D BOOTSTRAP_PY_DEV_DEPS=OFF \
+      -D MEMORY_ALLOCATOR=SYSTEM \
+      -D BUILD_SHARED_LIBS=ON \
+      -D CHARM_ROOT=$(echo /sxscollaboration/charm/multicore-linux-*-gcc) \
+      -D SPECTRE_FETCH_MISSING_DEPS=ON \
+      -D USE_GIT_HOOKS=OFF \
+      $ARCH_ARGS \
+      -D BUILD_DOCS=OFF \
+      -D USE_CCACHE=OFF \
+      .. \
+      && make ${PARALLEL_MAKE_ARG} cli \
+      && ${PYTHON} -m pip wheel --no-deps -w dist bin/python \
+      && ${PYTHON} -m wheel tags --remove --python-tag ${PY} --abi-tag ${PY} \
+        --platform-tag linux_$(uname -m) dist/*.whl \
+      && auditwheel repair --strip -w wheelhouse dist/*.whl \
+      && rm -r dist || exit 1; \
+    done
