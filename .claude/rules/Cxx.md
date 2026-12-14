@@ -1,6 +1,6 @@
 ---
-triggers:
-  - glob: "**/*.{hpp,cpp,tpp}"
+paths:
+  - "**/*.{hpp,cpp,tpp}"
 ---
 
 # SpECTRE Code Rules Reference

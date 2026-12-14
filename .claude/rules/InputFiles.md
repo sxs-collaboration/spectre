@@ -1,6 +1,6 @@
 ---
-triggers:
-  - glob: "**/*.yaml"
+paths:
+  - "**/*.yaml"
 ---
 
 # Running executables from input files
