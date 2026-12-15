@@ -1,0 +1,41 @@
+# Distributed under the MIT License.
+# See LICENSE.txt for details.
+
+# Run a CSCS CI pipeline on a pull request when the label
+# `cscs-ci:<pipeline-name>` is added (see `.cscs-ci/README.md`).
+name: CSCS CI trigger
+
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  trigger:
+    if: startsWith(github.event.label.name, 'cscs-ci:')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger pipeline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
+          CSCS_CI_REPOSITORY_ID: ${{ secrets.CSCS_CI_REPOSITORY_ID }}
+          CSCS_CI_WEBHOOK_SECRET: ${{ secrets.CSCS_CI_WEBHOOK_SECRET }}
+        run: |
+          # Remove the label first, so adding it again re-runs the pipeline
+          # even if this step fails.
+          gh pr edit "$PR" --remove-label "$LABEL"
+          cat > data.yaml << EOF
+          ref: "pr:$PR"
+          pipeline: "${LABEL#cscs-ci:}"
+          variables:
+            CSCS_CI_FORCE_RUN: "1"
+          EOF
+          curl --fail-with-body -X POST \
+            -u "$CSCS_CI_REPOSITORY_ID:$CSCS_CI_WEBHOOK_SECRET" \
+            --data-binary @data.yaml \
+            https://cicd-ext-mw.cscs.ch/ci/pipeline/trigger
