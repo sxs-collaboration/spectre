@@ -1,0 +1,26 @@
+# Distributed under the MIT License.
+# See LICENSE.txt for details.
+
+Description: |
+  All elements are in patches of at most 3 elements: those in the lower half
+  of the block in x in FD patches, the others in DG patches.
+
+---
+
+ResourceInfo:
+  AvoidGlobalProc0: false
+  Singletons: Auto
+
+DomainCreator:
+  Rectangle:
+    LowerBound: [0.0, 0.0]
+    UpperBound: [1.0, 1.0]
+    Distribution: [Linear, Linear]
+    IsPeriodicIn: [false, false]
+    InitialRefinement: [2, 2]
+    InitialGridPoints: [4, 4]
+    TimeDependence: None
+
+Patches:
+  FdColumns: 2
+  MaxElementsPerPatch: 3
