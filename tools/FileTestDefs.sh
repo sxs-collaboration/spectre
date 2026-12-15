@@ -975,6 +975,77 @@ header_unnamed_namespace_test() {
 }
 standard_checks+=(header_unnamed_namespace)
 
+# Check that every function with a disabled exec check calls
+# ASSERT_DEVICE_CAPABLE first: after each SPECTRE_KOKKOS_DISABLE_EXEC_CHECK,
+# the first line after the one that opens the function body that isn't blank or
+# a comment must be an ASSERT_DEVICE_CAPABLE.
+device_exec_check_assert() {
+    is_c++ "$1" && \
+        whitelist "$1" \
+                  'src/Utilities/Kokkos/KokkosMacros.hpp$' && \
+        staged_grep -e '' "$1" | \
+            awk '/^[[:space:]]*SPECTRE_KOKKOS_DISABLE_EXEC_CHECK[[:space:]]*$/ {
+                     if (state) { bad = 1 }
+                     state = 1; next }
+                 state == 1 && /;[[:space:]]*$/ { bad = 1; state = 0; next }
+                 state == 1 && /\{[[:space:]]*$/ { state = 2; next }
+                 state == 1 && /\}[[:space:]]*$/ { bad = 1; state = 0; next }
+                 state == 2 && /^[[:space:]]*(\/\/.*)?$/ { next }
+                 state == 2 {
+                     if ($0 !~ /^[[:space:]]*ASSERT_DEVICE_CAPABLE\(/) {
+                         bad = 1 }
+                     state = 0 }
+                 END { exit !(bad || state) }'
+}
+device_exec_check_assert_report() {
+    echo "Found SPECTRE_KOKKOS_DISABLE_EXEC_CHECK on a function that doesn't"
+    echo "call ASSERT_DEVICE_CAPABLE at the start of its body:"
+    printf '%s\n' "$@"
+}
+device_exec_check_assert_test() {
+    test_check pass foo.hpp ''
+    test_check pass foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(const T& x) {\n  ASSERT_DEVICE_CAPABLE(T);\n}\n'
+    test_check pass foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(\n    const T& x,\n    const double y) {\n\n'\
+$'  // comment\n  ASSERT_DEVICE_CAPABLE(T);\n  x.foo();\n}\n'
+    test_check pass foo.cpp \
+        $'  SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n  void f() {\n'\
+$'    ASSERT_DEVICE_CAPABLE(T, U);\n  }\n'\
+$'  SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n  void g() {\n'\
+$'    ASSERT_DEVICE_CAPABLE(T);\n  }\n'
+    test_check fail foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(const T& x) {}\n'
+    test_check fail foo.tpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\nvoid f() {}\n'\
+$'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\nvoid g() {\n'\
+$'  ASSERT_DEVICE_CAPABLE(T);\n}\n'
+    # The assert must be in the function that follows the macro...
+    test_check fail foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(const T& x) {}\n\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void g(const T& x) {\n  ASSERT_DEVICE_CAPABLE(T);\n}\n'
+    # ...at the start of its body...
+    test_check fail foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(const T& x) {\n  x.foo();\n'\
+$'  ASSERT_DEVICE_CAPABLE(T);\n}\n'
+    # ...and the macro must be on a definition
+    test_check fail foo.hpp \
+        $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\ntemplate <typename T>\n'\
+$'KOKKOS_FUNCTION void f(const T& x);\n\nvoid g() {\n'\
+$'  ASSERT_DEVICE_CAPABLE(T);\n}\n'
+    test_check pass foo.hpp $' * SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n'
+    test_check pass foo.py $'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n'
+    test_check pass src/Utilities/Kokkos/KokkosMacros.hpp \
+        $'#define SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n'\
+$'SPECTRE_KOKKOS_DISABLE_EXEC_CHECK\n'
+}
+standard_checks+=(device_exec_check_assert)
+
 # if test is enabled: redefines staged_grep to run tests on files that
 # are not in git
 [ "$1" = --test ] && staged_grep() { grep "$@"; } && \

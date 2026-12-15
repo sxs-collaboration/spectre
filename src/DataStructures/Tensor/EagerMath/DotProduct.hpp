@@ -12,6 +12,7 @@
 #include "Utilities/ContainerHelpers.hpp"
 #include "Utilities/Kokkos/KokkosMacros.hpp"
 #include "Utilities/MakeWithValue.hpp"
+#include "Utilities/TypeTraits/IsDeviceCapable.hpp"
 
 /// @{
 /*!
@@ -30,6 +31,7 @@ KOKKOS_FUNCTION void dot_product(
     const gsl::not_null<Scalar<DataTypeResult>*> dot_product,
     const Tensor<DataTypeLhs, Symmetry<1>, index_list<Index>>& vector_a,
     const Tensor<DataTypeRhs, Symmetry<1>, index_list<Index>>& vector_b) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs);
   get(*dot_product) = get<0>(vector_a) * get<0>(vector_b);
   for (size_t d = 1; d < Index::dim; ++d) {
     get(*dot_product) += vector_a.get(d) * vector_b.get(d);
@@ -43,6 +45,7 @@ template <typename DataTypeLhs, typename DataTypeRhs, typename Index,
 KOKKOS_FUNCTION Scalar<DataTypeResult> dot_product(
     const Tensor<DataTypeLhs, Symmetry<1>, index_list<Index>>& vector_a,
     const Tensor<DataTypeRhs, Symmetry<1>, index_list<Index>>& vector_b) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs);
   Scalar<DataTypeResult> dot_product{};
   ::dot_product(make_not_null(&dot_product), vector_a, vector_b);
   return dot_product;
@@ -70,6 +73,7 @@ KOKKOS_FUNCTION void dot_product(
     const Tensor<DataTypeLhs, Symmetry<1>, index_list<Index>>& vector_a,
     const Tensor<DataTypeRhs, Symmetry<1>,
                  index_list<change_index_up_lo<Index>>>& vector_b) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs);
   get(*dot_product) = get<0>(vector_a) * get<0>(vector_b);
   for (size_t d = 1; d < Index::dim; ++d) {
     get(*dot_product) += vector_a.get(d) * vector_b.get(d);
@@ -84,6 +88,7 @@ KOKKOS_FUNCTION Scalar<DataTypeResult> dot_product(
     const Tensor<DataTypeLhs, Symmetry<1>, index_list<Index>>& vector_a,
     const Tensor<DataTypeRhs, Symmetry<1>,
                  index_list<change_index_up_lo<Index>>>& vector_b) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs);
   Scalar<DataTypeResult> dot_product{};
   ::dot_product(make_not_null(&dot_product), vector_a, vector_b);
   return dot_product;
@@ -113,6 +118,8 @@ KOKKOS_FUNCTION void dot_product(
     const Tensor<DataTypeMetric, Symmetry<1, 1>,
                  index_list<change_index_up_lo<Index>,
                             change_index_up_lo<Index>>>& metric) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs,
+                        DataTypeMetric);
   if constexpr (Index::dim == 1) {
     get(*dot_product) = get<0>(vector_a) * get<0>(vector_b) * get<0, 0>(metric);
   } else {
@@ -163,6 +170,8 @@ KOKKOS_FUNCTION Scalar<DataTypeResult> dot_product(
     const Tensor<DataTypeMetric, Symmetry<1, 1>,
                  index_list<change_index_up_lo<Index>,
                             change_index_up_lo<Index>>>& metric) {
+  ASSERT_DEVICE_CAPABLE(DataTypeResult, DataTypeLhs, DataTypeRhs,
+                        DataTypeMetric);
   Scalar<DataTypeResult> dot_product{};
   ::dot_product(make_not_null(&dot_product), vector_a, vector_b, metric);
   return dot_product;
