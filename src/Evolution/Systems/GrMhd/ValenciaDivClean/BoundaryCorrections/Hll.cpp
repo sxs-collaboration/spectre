@@ -226,7 +226,7 @@ double Hll::dg_package_data(
         ::Tags::TempScalar<3>, ::Tags::TempScalar<4>, ::Tags::TempScalar<5>,
         ::Tags::TempScalar<6>, ::Tags::TempScalar<7>, ::Tags::TempScalar<8>,
         ::Tags::TempScalar<9>, ::Tags::TempScalar<10>, ::Tags::TempScalar<11>,
-        ::Tags::TempScalar<12>, ::Tags::TempScalar<13>>>
+        ::Tags::TempScalar<12>, ::Tags::TempScalar<13>, ::Tags::TempScalar<14>>>
         temp_buffer{num_points};
     auto& v_dot_normal = get<::Tags::TempScalar<0>>(temp_buffer);
     auto& v_squared = get<::Tags::TempScalar<1>>(temp_buffer);
@@ -245,6 +245,7 @@ double Hll::dg_package_data(
     auto& v_dot_normal_times_one_minus_a2 =
         get(get<::Tags::TempScalar<12>>(temp_buffer));
     auto& discriminant = get(get<::Tags::TempScalar<13>>(temp_buffer));
+    auto& sound_speed_squared = get(get<::Tags::TempScalar<14>>(temp_buffer));
 
     // v^2 and c_s^2 are clamped as in the hydro branch above, so a face state
     // with v^2 >= 1 or an unphysical sound speed cannot trap.
@@ -285,14 +286,14 @@ double Hll::dg_package_data(
         det_times_rho_h / (get(det_times_b_squared) + det_times_rho_h);
 
     // Compute a^2, and 1 - a^2 as (1 - c_s^2) (1 - v_A^2).
-    const Scalar<DataVector> sound_speed_squared{clamp(
+    sound_speed_squared = clamp(
         get(equation_of_state.sound_speed_squared_from_density_and_temperature(
             rest_mass_density, temperature, electron_fraction)),
-        0.0, 1.0)};
-    a_squared = get(sound_speed_squared) +
-                alfven_speed_squared * (1.0 - get(sound_speed_squared));
+        0.0, 1.0);
+    a_squared = sound_speed_squared +
+                alfven_speed_squared * (1.0 - sound_speed_squared);
     one_minus_a_squared =
-        one_minus_alfven_speed_squared * (1.0 - get(sound_speed_squared));
+        one_minus_alfven_speed_squared * (1.0 - sound_speed_squared);
 
     // Compute lambda^pm from the formula above. The variable discriminant
     // holds the term under the square root. Both 1 - v^2 a^2 and the bracket
