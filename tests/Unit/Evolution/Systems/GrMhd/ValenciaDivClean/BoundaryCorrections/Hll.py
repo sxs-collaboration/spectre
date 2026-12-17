@@ -162,24 +162,14 @@ def dg_package_data(
             rest_mass_density * (1.0 + specific_internal_energy)
             + polytropic_pressure
         )
-        alfven_speed_squared = min(
-            max(
-                comoving_magnetic_field_squared
-                / (comoving_magnetic_field_squared + enthalpy_density),
-                0.0,
-            ),
-            1.0,
+        alfven_speed_squared = comoving_magnetic_field_squared / (
+            comoving_magnetic_field_squared + enthalpy_density
         )
         # As in the C++: 1 - a^2, 1 - v^2 a^2 and the bracket below are built
         # from 1 - v_A^2, not taken by subtraction from a^2, which is close to
         # one where the field dominates.
-        one_minus_alfven_speed_squared = min(
-            max(
-                enthalpy_density
-                / (comoving_magnetic_field_squared + enthalpy_density),
-                0.0,
-            ),
-            1.0,
+        one_minus_alfven_speed_squared = enthalpy_density / (
+            comoving_magnetic_field_squared + enthalpy_density
         )
         a_squared = sound_speed_squared + alfven_speed_squared * (
             1.0 - sound_speed_squared

@@ -246,8 +246,8 @@ double Hll::dg_package_data(
         get(get<::Tags::TempScalar<12>>(temp_buffer));
     auto& discriminant = get(get<::Tags::TempScalar<13>>(temp_buffer));
 
-    // The inputs are clamped as in the hydro branch above, so unphysical face
-    // states cannot trap.
+    // v^2 and c_s^2 are clamped as in the hydro branch above, so a face state
+    // with v^2 >= 1 or an unphysical sound speed cannot trap.
     dot_product(make_not_null(&v_dot_normal), spatial_velocity,
                 normal_covector);
     dot_product(make_not_null(&v_squared), spatial_velocity,
@@ -281,11 +281,8 @@ double Hll::dg_package_data(
     // subtraction. So they are built from 1 - v_A^2.
     alfven_speed_squared =
         get(det_times_b_squared) / (get(det_times_b_squared) + det_times_rho_h);
-    alfven_speed_squared = clamp(alfven_speed_squared, 0.0, 1.0);
     one_minus_alfven_speed_squared =
         det_times_rho_h / (get(det_times_b_squared) + det_times_rho_h);
-    one_minus_alfven_speed_squared =
-        clamp(one_minus_alfven_speed_squared, 0.0, 1.0);
 
     // Compute a^2, and 1 - a^2 as (1 - c_s^2) (1 - v_A^2).
     const Scalar<DataVector> sound_speed_squared{clamp(
