@@ -10,6 +10,7 @@
 #include "Time/BoundaryHistory.hpp"
 #include "Time/LtsMode.hpp"
 #include "Time/TimeSteppers/LtsTimeStepper.hpp"
+#include "Utilities/ErrorHandling/Assert.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/GenerateInstantiations.hpp"
 #include "Utilities/Gsl.hpp"
@@ -33,6 +34,18 @@ void CleanMortarHistory<Dim>::apply(
       case LtsMode::Conservative:
         time_stepper.clean_boundary_history(make_not_null(&hist));
         break;
+      case LtsMode::Extrapolated: {
+        ASSERT(hist.local().empty(),
+               "Extrapolated communication should not use local history on "
+               "mortar "
+                   << mortar_id);
+        const auto remote = hist.remote();
+        const auto needed_points = remote.integration_order(remote.size() - 1);
+        while (remote.size() > needed_points) {
+          remote.pop_front();
+        }
+        break;
+      }
       default:
         ERROR("Unhandled time-stepping policy: " << time_stepping_policy);
     }
