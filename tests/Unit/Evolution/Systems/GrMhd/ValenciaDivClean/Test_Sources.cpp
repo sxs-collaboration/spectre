@@ -594,11 +594,10 @@ void test_cartoon_fd_time_derivative() {
   //
   // The tolerance is 1% plus an absolute floor of epsilon * scale = 1e-6.
   // Some time derivatives are small residuals, e.g. dt tilde tau at the peak
-  // of the perturbation (about 1e-4). There the cartoon and 3D results still
-  // differ by about 1e-6 because of the grids. A less dissipative Riemann
-  // solver leaves that difference as it is but makes the residual smaller, so
-  // a purely relative 1% check can fail although the two agree as well as
-  // before.
+  // of the perturbation (about 1e-4). There the cartoon and 3D results differ
+  // by about 1e-6 because of the grids. The size of these residuals depends on
+  // the dissipation of the Riemann solver, but this difference does not.
+  // Without the floor, the 1% check could fail on the grid difference alone.
   const Approx local_approx = Approx::custom().epsilon(0.01).scale(1e-4);
   const Approx local_approx_loose = Approx::custom().epsilon(0.1).scale(1e-5);
 
