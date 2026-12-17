@@ -70,17 +70,53 @@ namespace grmhd::ValenciaDivClean::BoundaryCorrections {
  * cleaning speed, which this system sets to the speed of light. The fastest
  * waves of all other variables are the fast-magnetosonic waves. Their speed in
  * the fluid frame is greatest for waves moving perpendicular to the magnetic
- * field. For these variables we use this perpendicular speed for waves in
- * every direction \cite Gammie2003, so the resulting speeds along the face
- * normal bound the exact fast-magnetosonic speeds.
+ * field. We use this greatest speed, \f$a\f$, for waves in every direction.
+ * That is, in the fluid frame we replace the exact dispersion relation, which
+ * depends on the direction of the wave, by \f$\omega^2 = a^2 k^2\f$. This
+ * approximation is from \cite Gammie2003 (Sec. 3.2, Eq. (28)), and it gives
+ * bounds on the fast-magnetosonic speeds. For a wave front moving along the
+ * face normal \f$n_i\f$ with speed \f$\Lambda\f$ and unit wave number, both as
+ * measured by an Eulerian observer, the frequency and wave number in the fluid
+ * frame are \f$\omega = W\left(\Lambda - v_n\right)\f$ and
+ * \f$k^2 = 1 - \Lambda^2 + W^2\left(\Lambda - v_n\right)^2\f$, so the
+ * dispersion relation is a quadratic equation for \f$\Lambda\f$,
  *
- * These fast-magnetosonic speeds are not taken from
- * `grmhd::ValenciaDivClean::characteristic_speeds_approximate_mhd()`, because
- * that function takes the specific internal energy, while the data on the face
- * has the temperature. With a tabulated equation of state, the function would
- * have to find the temperature again from the energy with a root find at every
- * point, which is expensive. So we compute them here from the temperature, in
- * the same way as the hydro speeds, with the inputs clamped to physical ranges.
+ * \f{align*}
+ * \left(1 - v^2 a^2\right)\Lambda^2 - 2 v_n\left(1 - a^2\right)\Lambda +
+ * v_n^2\left(1 - a^2\right) - a^2\left(1 - v^2\right) = 0.
+ * \f}
+ *
+ * Its two roots give the bounds,
+ *
+ * \f{align*}
+ * \lambda^{\pm} = \alpha\Lambda^{\pm} - \beta_n = \frac{\alpha}{1 - v^2 a^2}
+ *   \left[v_n\left(1 - a^2\right) \pm \sqrt{a^2\left(1 - v^2\right)\left(1 -
+ *   v^2 a^2 - v_n^2\left(1 - a^2\right)\right)}\right] - \beta_n,
+ * \f}
+ *
+ * where
+ *
+ * \f{align*}
+ * a^2 &= c_s^2 + v_A^2 \left(1 - c_s^2\right), \\
+ * v_A^2 &= \frac{b^2}{b^2 + \rho h}, \\
+ * b^2 &= \frac{\gamma_{ij} B^i B^j}{W^2} + \left(\gamma_{ij} B^i v^j\right)^2.
+ * \f}
+ *
+ * Here \f$c_s\f$ is the sound speed, \f$v_A\f$ the Alfvén speed, \f$b^2\f$ the
+ * square of the magnetic field in the fluid frame,
+ * \f$B^i = \tilde{B}^i / \sqrt{\gamma}\f$ the magnetic field measured by an
+ * Eulerian observer, \f$\rho h\f$ the enthalpy density, \f$W\f$ the Lorentz
+ * factor, \f$\alpha\f$ the lapse, \f$\beta_n = \beta^i n_i\f$,
+ * \f$v_n = v^i n_i\f$ and \f$v^2 = \gamma_{ij} v^i v^j\f$.
+ *
+ * The same bounds are \f$\lambda_2\f$ and \f$\lambda_8\f$ of
+ * `grmhd::ValenciaDivClean::characteristic_speeds_approximate_mhd()`. They are
+ * not taken from that function, because it takes the specific internal energy,
+ * while the data on the face has the temperature. With a tabulated equation of
+ * state, the function would have to find the temperature again from the energy
+ * with a root find at every point, which is expensive. So we compute them here
+ * from the temperature, in the same way as the hydro speeds, with the inputs
+ * clamped to physical ranges.
  *
  * The magnetic field is split into its normal and tangential parts along the
  * average of the two sides' unit normals, which keeps the correction

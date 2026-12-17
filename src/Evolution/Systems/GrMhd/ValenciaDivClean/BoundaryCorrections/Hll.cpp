@@ -206,34 +206,45 @@ double Hll::dg_package_data(
   raise_or_lower_index(packaged_interface_unit_normal_vector, normal_covector,
                        inv_spatial_metric);
 
-  // Fast-magnetosonic speeds of this side, with its own lapse, shift and
-  // spatial metric. All variables but the divergence cleaning pair use them,
-  // combined with the neighbor's by the same two-sided min/max in
-  // dg_boundary_terms. The estimate a^2 = c_s^2 + v_A^2 (1 - c_s^2) drops the
-  // dependence on B.n and is an upper bound on the fast speed. Without a
-  // magnetic field they are the largest speeds, i.e. the hydro speeds.
+  // Compute bounds on the fast-magnetosonic speeds of this side, with its
+  // own lapse, shift and spatial metric (see the class documentation). All
+  // variables but the divergence cleaning pair use them, combined with the
+  // neighbor's by the same two-sided min/max in dg_boundary_terms. Without a
+  // magnetic field they are the largest speeds. With a magnetic field they
+  // are the hydro speeds with c_s replaced by a:
+  //   lambda^pm = alpha / (1 - v^2 a^2) [v_n (1 - a^2)
+  //               pm sqrt(a^2 (1 - v^2) (1 - v^2 a^2 - v_n^2 (1 - a^2)))]
+  //               - beta_n,
+  //   a^2 = c_s^2 + v_A^2 (1 - c_s^2),   v_A^2 = b^2 / (b^2 + rho h).
   *packaged_fast_outgoing_char_speed = *packaged_largest_outgoing_char_speed;
   *packaged_fast_ingoing_char_speed = *packaged_largest_ingoing_char_speed;
   // A face with no point above the cutoff keeps the light speeds.
   if (has_b_field and
       max(get(rest_mass_density)) > light_speed_density_cutoff_) {
-    Variables<tmpl::list<::Tags::TempScalar<0>, ::Tags::TempScalar<1>,
-                         ::Tags::TempScalar<2>, ::Tags::TempScalar<3>,
-                         ::Tags::TempScalar<4>, ::Tags::TempScalar<5>,
-                         ::Tags::TempScalar<6>, ::Tags::TempScalar<7>,
-                         ::Tags::TempScalar<8>, ::Tags::TempScalar<9>>>
+    Variables<tmpl::list<
+        ::Tags::TempScalar<0>, ::Tags::TempScalar<1>, ::Tags::TempScalar<2>,
+        ::Tags::TempScalar<3>, ::Tags::TempScalar<4>, ::Tags::TempScalar<5>,
+        ::Tags::TempScalar<6>, ::Tags::TempScalar<7>, ::Tags::TempScalar<8>,
+        ::Tags::TempScalar<9>, ::Tags::TempScalar<10>, ::Tags::TempScalar<11>,
+        ::Tags::TempScalar<12>, ::Tags::TempScalar<13>>>
         temp_buffer{num_points};
     auto& v_dot_normal = get<::Tags::TempScalar<0>>(temp_buffer);
     auto& v_squared = get<::Tags::TempScalar<1>>(temp_buffer);
     auto& det_times_b_squared = get<::Tags::TempScalar<2>>(temp_buffer);
     auto& b_dot_v = get<::Tags::TempScalar<3>>(temp_buffer);
     auto& shift_dot_normal = get<::Tags::TempScalar<4>>(temp_buffer);
-    auto& a_squared = get(get<::Tags::TempScalar<5>>(temp_buffer));
-    auto& one_minus_v2_a2 = get(get<::Tags::TempScalar<6>>(temp_buffer));
-    auto& lapse_over_one_minus_v2_a2 =
+    auto& det_times_rho_h = get(get<::Tags::TempScalar<5>>(temp_buffer));
+    auto& alfven_speed_squared = get(get<::Tags::TempScalar<6>>(temp_buffer));
+    auto& one_minus_alfven_speed_squared =
         get(get<::Tags::TempScalar<7>>(temp_buffer));
-    auto& det_times_rho_h = get(get<::Tags::TempScalar<8>>(temp_buffer));
+    auto& a_squared = get(get<::Tags::TempScalar<8>>(temp_buffer));
     auto& one_minus_a_squared = get(get<::Tags::TempScalar<9>>(temp_buffer));
+    auto& one_minus_v2_a2 = get(get<::Tags::TempScalar<10>>(temp_buffer));
+    auto& lapse_over_one_minus_v2_a2 =
+        get(get<::Tags::TempScalar<11>>(temp_buffer));
+    auto& v_dot_normal_times_one_minus_a2 =
+        get(get<::Tags::TempScalar<12>>(temp_buffer));
+    auto& discriminant = get(get<::Tags::TempScalar<13>>(temp_buffer));
 
     // The inputs are clamped as in the hydro branch above, so unphysical face
     // states cannot trap.
@@ -242,13 +253,14 @@ double Hll::dg_package_data(
     dot_product(make_not_null(&v_squared), spatial_velocity,
                 spatial_velocity_one_form);
     get(v_squared) = clamp(get(v_squared), 0.0, 1.0 - 1.0e-8);
+
+    // Compute gamma b^2 and gamma rho h, with gamma = det(gamma_ij). Since
+    // b^2 = B^2 / W^2 + (B^i v_i)^2 with B^i = tilde_B^i / sqrt(gamma) and
+    // 1 / W^2 = 1 - v^2, gamma b^2 needs neither a square root nor a
+    // division, and gamma cancels in v_A^2.
     dot_product(make_not_null(&det_times_b_squared), tilde_b, tilde_b,
                 spatial_metric);
     dot_product(make_not_null(&b_dot_v), tilde_b, spatial_velocity_one_form);
-    // b^2 = B^2 / W^2 + (B^i v_i)^2 with B^i = tilde_B^i / sqrt(gamma) and
-    // 1 / W^2 = 1 - v^2, so gamma b^2 needs no division. The Alfven speed is
-    // v_A^2 = b^2 / (b^2 + rho h). The pressure comes from the temperature:
-    // from the energy, a tabulated equation of state would root-find T.
     get(det_times_b_squared) =
         get(det_times_b_squared) * (1.0 - get(v_squared)) +
         square(get(b_dot_v));
@@ -262,30 +274,36 @@ double Hll::dg_package_data(
         (get(rest_mass_density) * (1.0 + get(specific_internal_energy)) +
          get(pressure)) *
         get(det_spatial_metric);
-    a_squared =
+
+    // Compute v_A^2, and 1 - v_A^2 as rho h / (b^2 + rho h). Where the field
+    // dominates, v_A^2 and a^2 are close to one, and 1 - a^2, 1 - v^2 a^2 and
+    // the bracket under the square root would lose digits if taken by
+    // subtraction. So they are built from 1 - v_A^2.
+    alfven_speed_squared =
         get(det_times_b_squared) / (get(det_times_b_squared) + det_times_rho_h);
-    a_squared = clamp(a_squared, 0.0, 1.0);
-    // Where the field dominates, v_A^2 and a^2 are close to one, and 1 - a^2,
-    // 1 - v^2 a^2 and the bracket of the discriminant would lose digits if
-    // taken by subtraction. So they are built from
-    // 1 - v_A^2 = rho h / (b^2 + rho h), clamped as v_A^2 is.
-    one_minus_a_squared =
+    alfven_speed_squared = clamp(alfven_speed_squared, 0.0, 1.0);
+    one_minus_alfven_speed_squared =
         det_times_rho_h / (get(det_times_b_squared) + det_times_rho_h);
-    one_minus_a_squared = clamp(one_minus_a_squared, 0.0, 1.0);
+    one_minus_alfven_speed_squared =
+        clamp(one_minus_alfven_speed_squared, 0.0, 1.0);
+
+    // Compute a^2, and 1 - a^2 as (1 - c_s^2) (1 - v_A^2).
     const Scalar<DataVector> sound_speed_squared{clamp(
         get(equation_of_state.sound_speed_squared_from_density_and_temperature(
             rest_mass_density, temperature, electron_fraction)),
         0.0, 1.0)};
-    a_squared =
-        get(sound_speed_squared) + a_squared * (1.0 - get(sound_speed_squared));
-    one_minus_a_squared *= 1.0 - get(sound_speed_squared);
+    a_squared = get(sound_speed_squared) +
+                alfven_speed_squared * (1.0 - get(sound_speed_squared));
+    one_minus_a_squared =
+        one_minus_alfven_speed_squared * (1.0 - get(sound_speed_squared));
 
-    // The dispersion relation of the hydro branch with a^2 for c_s^2, with
-    // 1 - v^2 a^2 = (1 - v^2) + v^2 (1 - a^2) and the bracket
-    // 1 - v^2 a^2 - v_n^2 (1 - a^2) = (1 - v^2) + (v^2 - v_n^2) (1 - a^2)
+    // Compute lambda^pm from the formula above. The variable discriminant
+    // holds the term under the square root. Both 1 - v^2 a^2 and the bracket
+    // in that term are built from 1 - a^2:
+    //   1 - v^2 a^2 = (1 - v^2) + v^2 (1 - a^2),
+    //   1 - v^2 a^2 - v_n^2 (1 - a^2) = (1 - v^2) + (v^2 - v_n^2) (1 - a^2).
     one_minus_v2_a2 =
         (1.0 - get(v_squared)) + get(v_squared) * one_minus_a_squared;
-    auto& discriminant = get(b_dot_v);
     discriminant =
         a_squared * (1.0 - get(v_squared)) *
         ((1.0 - get(v_squared)) +
@@ -294,12 +312,14 @@ double Hll::dg_package_data(
     discriminant = sqrt(discriminant);
     dot_product(make_not_null(&shift_dot_normal), shift, normal_covector);
     lapse_over_one_minus_v2_a2 = get(lapse) / one_minus_v2_a2;
-    get(v_dot_normal) *= one_minus_a_squared;
+    v_dot_normal_times_one_minus_a2 = get(v_dot_normal) * one_minus_a_squared;
     get(*packaged_fast_outgoing_char_speed) =
-        lapse_over_one_minus_v2_a2 * (get(v_dot_normal) + discriminant) -
+        lapse_over_one_minus_v2_a2 *
+            (v_dot_normal_times_one_minus_a2 + discriminant) -
         get(shift_dot_normal);
     get(*packaged_fast_ingoing_char_speed) =
-        lapse_over_one_minus_v2_a2 * (get(v_dot_normal) - discriminant) -
+        lapse_over_one_minus_v2_a2 *
+            (v_dot_normal_times_one_minus_a2 - discriminant) -
         get(shift_dot_normal);
     if (normal_dot_mesh_velocity.has_value()) {
       get(*packaged_fast_outgoing_char_speed) -= get(*normal_dot_mesh_velocity);
