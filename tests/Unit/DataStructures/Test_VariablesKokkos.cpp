@@ -31,6 +31,7 @@ SPECTRE_TEST_CASE("Unit.DataStructures.VariablesKokkos",
   auto vars_device = copy_to_device(vars_host);
   CHECK(vars_device.number_of_grid_points() == num_points);
   CHECK(vars_device.size() == num_points * 4);
+  CHECK(copy_to_host(vars_device) == vars_host);
 
   // Compute on device
   Kokkos::parallel_for(
@@ -62,6 +63,7 @@ SPECTRE_TEST_CASE("Unit.DataStructures.VariablesKokkos",
   Variables<tmpl::list<>> empty_result{};
   copy_to_host(make_not_null(&empty_result), copy_to_device(empty_host));
   CHECK(empty_result.size() == 0);
+  CHECK(copy_to_host(copy_to_device(empty_host)).size() == 0);
 }
 
 #endif  // SPECTRE_KOKKOS
