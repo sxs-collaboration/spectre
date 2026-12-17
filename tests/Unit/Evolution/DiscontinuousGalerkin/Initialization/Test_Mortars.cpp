@@ -117,7 +117,7 @@ using mortar_data_history_type = typename Tags::MortarDataHistory<Dim>::type;
 
 template <size_t Dim>
 void test_impl(
-    const bool local_time_stepping,
+    const LtsMode lts_mode,
     const std::vector<std::array<size_t, Dim>>& initial_extents,
     const Element<Dim>& element, const TimeStepId& time_step_id,
     const TimeStepId& next_time_step_id, const Spectral::Quadrature quadrature,
@@ -140,8 +140,6 @@ void test_impl(
     }
     domain = Domain<Dim>{std::move(blocks)};
   }
-  const auto lts_mode =
-      local_time_stepping ? LtsMode::Conservative : LtsMode::Off;
   tuples::TaggedTuple<domain::Tags::Domain<Dim>, ::Tags::LtsMode> opts{
       std::move(domain.value()), lts_mode};
   MockRuntimeSystem runner{std::move(opts)};
@@ -173,10 +171,8 @@ void test_impl(
   for (const auto& mortar_id_and_mesh : expected_mortar_meshes) {
     // Just make sure this exists, it is not expected to hold any data
     CHECK(mortar_data.find(mortar_id_and_mesh.first) != mortar_data.end());
-    if (local_time_stepping) {
-      CHECK(boundary_data_history.find(mortar_id_and_mesh.first) !=
-            boundary_data_history.end());
-    }
+    CHECK(boundary_data_history.contains(mortar_id_and_mesh.first) ==
+          (lts_mode != LtsMode::Off));
   }
 
   const auto& mortar_next_temporal_ids =
@@ -198,7 +194,7 @@ struct Test;
 template <>
 struct Test<1> {
   static void apply(const Spectral::Quadrature quadrature,
-                    const bool local_time_stepping) {
+                    const LtsMode lts_mode) {
     INFO("1D");
     // Reference element is denoted by X, has one internal boundary and one
     // external boundary:
@@ -231,9 +227,7 @@ struct Test<1> {
         {interface_mortar_id,
          MortarInfo<1>{{.interface_data_policy =
                             evolution::dg::InterfaceDataPolicy::CopyProject,
-                        .time_stepping_policy = local_time_stepping
-                                                    ? LtsMode::Conservative
-                                                    : LtsMode::Off}}}};
+                        .time_stepping_policy = lts_mode}}}};
 
     const DirectionMap<
         1, std::optional<
@@ -242,7 +236,7 @@ struct Test<1> {
         expected_normal_covector_quantities{{Direction<1>::lower_xi(), {}},
                                             {Direction<1>::upper_xi(), {}}};
 
-    test_impl(local_time_stepping, initial_extents, element, time_step_id,
+    test_impl(lts_mode, initial_extents, element, time_step_id,
               next_time_step_id, quadrature, neighbor_meshes,
               expected_mortar_meshes, expected_mortar_infos,
               expected_normal_covector_quantities);
@@ -252,7 +246,7 @@ struct Test<1> {
 template <>
 struct Test<2> {
   static void apply(const Spectral::Quadrature quadrature,
-                    const bool local_time_stepping) {
+                    const LtsMode lts_mode) {
     INFO("2D");
     // Reference element is denoted by X, has two internal boundaries (east and
     // south) and two external boundaries (west and north):
@@ -304,9 +298,7 @@ struct Test<2> {
           MortarInfo<2>{{.mortar_size = {{Spectral::SegmentSize::Full}},
                          .interface_data_policy =
                              evolution::dg::InterfaceDataPolicy::CopyProject,
-                         .time_stepping_policy = local_time_stepping
-                                                     ? LtsMode::Conservative
-                                                     : LtsMode::Off}});
+                         .time_stepping_policy = lts_mode}});
     }
 
     const DirectionMap<
@@ -318,7 +310,7 @@ struct Test<2> {
                                             {Direction<2>::lower_eta(), {}},
                                             {Direction<2>::upper_eta(), {}}};
 
-    test_impl(local_time_stepping, initial_extents, element, time_step_id,
+    test_impl(lts_mode, initial_extents, element, time_step_id,
               next_time_step_id, quadrature, neighbor_meshes,
               expected_mortar_meshes, expected_mortar_infos,
               expected_normal_covector_quantities);
@@ -328,7 +320,7 @@ struct Test<2> {
 template <>
 struct Test<3> {
   static void apply(const Spectral::Quadrature quadrature,
-                    const bool local_time_stepping) {
+                    const LtsMode lts_mode) {
     INFO("3D");
     // Neighboring elements in:
     // - upper-xi (right id)
@@ -385,8 +377,6 @@ struct Test<3> {
          Mesh<2>({{2, 4}}, Spectral::Basis::Legendre, quadrature)},
         {interface_mortar_id_top,
          Mesh<2>({{2, 3}}, Spectral::Basis::Legendre, quadrature)}};
-    const auto expected_time_stepping_policy =
-        local_time_stepping ? LtsMode::Conservative : LtsMode::Off;
     ::dg::MortarMap<3, MortarInfo<3>> expected_mortar_infos{};
     expected_mortar_infos.emplace(
         interface_mortar_id_right,
@@ -395,21 +385,21 @@ struct Test<3> {
                               Spectral::SegmentSize::UpperHalf}},
              .interface_data_policy =
                  evolution::dg::InterfaceDataPolicy::OrientCopyProject,
-             .time_stepping_policy = expected_time_stepping_policy}});
+             .time_stepping_policy = lts_mode}});
     expected_mortar_infos.emplace(
         interface_mortar_id_front,
         MortarInfo<3>{{.mortar_size = {{Spectral::SegmentSize::Full,
                                         Spectral::SegmentSize::Full}},
                        .interface_data_policy =
                            evolution::dg::InterfaceDataPolicy::CopyProject,
-                       .time_stepping_policy = expected_time_stepping_policy}});
+                       .time_stepping_policy = lts_mode}});
     expected_mortar_infos.emplace(
         interface_mortar_id_top,
         MortarInfo<3>{{.mortar_size = {{Spectral::SegmentSize::Full,
                                         Spectral::SegmentSize::Full}},
                        .interface_data_policy =
                            evolution::dg::InterfaceDataPolicy::CopyProject,
-                       .time_stepping_policy = expected_time_stepping_policy}});
+                       .time_stepping_policy = lts_mode}});
 
     const DirectionMap<
         3, std::optional<
@@ -420,14 +410,14 @@ struct Test<3> {
             {Direction<3>::lower_eta(), {}},  {Direction<3>::upper_eta(), {}},
             {Direction<3>::lower_zeta(), {}}, {Direction<3>::upper_zeta(), {}}};
 
-    test_impl(local_time_stepping, initial_extents, element, time_step_id,
+    test_impl(lts_mode, initial_extents, element, time_step_id,
               next_time_step_id, quadrature, neighbor_meshes,
               expected_mortar_meshes, expected_mortar_infos,
               expected_normal_covector_quantities);
   }
 };
 
-void test_nonconforming_blocks(const bool local_time_stepping) {
+void test_nonconforming_blocks(const LtsMode lts_mode) {
   INFO("NonconformingSphericalShells");
   using Excision = domain::creators::NonconformingSphericalShells::Excision;
   const auto creator = domain::creators::NonconformingSphericalShells(
@@ -445,8 +435,6 @@ void test_nonconforming_blocks(const bool local_time_stepping) {
   const Mesh<2> shell_mortar_mesh = shell_mesh.slice_away(0_st);
   const TimeStepId time_step_id{true, 3, Time{Slab{0.2, 3.4}, {3, 100}}};
   const TimeStepId next_time_step_id{true, 3, Time{Slab{0.2, 3.4}, {6, 100}}};
-  const auto expected_time_stepping_policy =
-      local_time_stepping ? LtsMode::Conservative : LtsMode::Off;
   {
     INFO("Test S2 shell");
     const auto& shell_neighbor_ids =
@@ -472,17 +460,16 @@ void test_nonconforming_blocks(const bool local_time_stepping) {
         MortarInfo<3>{{.interface_data_policy =
                            evolution::dg::InterfaceDataPolicy::
                                NonconformingNeighborInterpolates,
-                       .time_stepping_policy = expected_time_stepping_policy}});
+                       .time_stepping_policy = lts_mode}});
     const DirectionMap<
         3, std::optional<
                Variables<tmpl::list<evolution::dg::Tags::MagnitudeOfNormal,
                                     evolution::dg::Tags::NormalCovector<3>>>>>
         shell_expected_normal_covector_quantities{
             {Direction<3>::lower_xi(), {}}, {Direction<3>::upper_xi(), {}}};
-    test_impl(local_time_stepping, initial_extents, shell, time_step_id,
-              next_time_step_id, Spectral::Quadrature::GaussLobatto,
-              shell_neighbor_meshes, shell_expected_mortar_meshes,
-              shell_expected_mortar_infos,
+    test_impl(lts_mode, initial_extents, shell, time_step_id, next_time_step_id,
+              Spectral::Quadrature::GaussLobatto, shell_neighbor_meshes,
+              shell_expected_mortar_meshes, shell_expected_mortar_infos,
               shell_expected_normal_covector_quantities,
               std::make_optional<Domain<3>>(std::move(domain)));
   }
@@ -524,26 +511,24 @@ void test_nonconforming_blocks(const bool local_time_stepping) {
         const auto& neighbor_orientation = neighbors.orientation(neighbor);
         if (direction == Direction<3>::upper_zeta()) {
           expected_mortar_infos.emplace(
-              mortar_id,
-              MortarInfo<3>{
-                  {.interpolator =
-                       ::dg::MortarInterpolator<3>{element_id, mortar_id,
-                                                   domain, face_mesh,
-                                                   shell_mortar_mesh},
-                   .interface_data_policy = evolution::dg::InterfaceDataPolicy::
-                       NonconformingSelfInterpolates,
-                   .time_stepping_policy = expected_time_stepping_policy}});
+              mortar_id, MortarInfo<3>{{.interpolator =
+                                            ::dg::MortarInterpolator<3>{
+                                                element_id, mortar_id, domain,
+                                                face_mesh, shell_mortar_mesh},
+                                        .interface_data_policy =
+                                            evolution::dg::InterfaceDataPolicy::
+                                                NonconformingSelfInterpolates,
+                                        .time_stepping_policy = lts_mode}});
         } else {
           expected_mortar_infos.emplace(
               mortar_id,
-              MortarInfo<3>{
-                  {.mortar_size = {{Spectral::SegmentSize::Full,
-                                    Spectral::SegmentSize::Full}},
-                   .interface_data_policy =
-                       neighbor_orientation.is_aligned()
-                           ? InterfaceDataPolicy::CopyProject
-                           : InterfaceDataPolicy::OrientCopyProject,
-                   .time_stepping_policy = expected_time_stepping_policy}});
+              MortarInfo<3>{{.mortar_size = {{Spectral::SegmentSize::Full,
+                                              Spectral::SegmentSize::Full}},
+                             .interface_data_policy =
+                                 neighbor_orientation.is_aligned()
+                                     ? InterfaceDataPolicy::CopyProject
+                                     : InterfaceDataPolicy::OrientCopyProject,
+                             .time_stepping_policy = lts_mode}});
         }
       }
     }
@@ -555,7 +540,7 @@ void test_nonconforming_blocks(const bool local_time_stepping) {
             {Direction<3>::lower_xi(), {}},   {Direction<3>::upper_xi(), {}},
             {Direction<3>::lower_eta(), {}},  {Direction<3>::upper_eta(), {}},
             {Direction<3>::lower_zeta(), {}}, {Direction<3>::upper_zeta(), {}}};
-    test_impl(local_time_stepping, initial_extents, element, time_step_id,
+    test_impl(lts_mode, initial_extents, element, time_step_id,
               next_time_step_id, Spectral::Quadrature::GaussLobatto,
               neighbor_meshes, expected_mortar_meshes, expected_mortar_infos,
               expected_normal_covector_quantities,
@@ -2314,15 +2299,16 @@ SPECTRE_TEST_CASE("Unit.Evolution.DG.Initialization.Mortars",
                   "[Unit][Evolution]") {
   for (const auto quadrature :
        {Spectral::Quadrature::Gauss, Spectral::Quadrature::GaussLobatto}) {
-    for (const auto local_time_stepping : {false, true}) {
-      Test<1>::apply(quadrature, local_time_stepping);
-      Test<2>::apply(quadrature, local_time_stepping);
-      Test<3>::apply(quadrature, local_time_stepping);
+    for (const auto lts_mode :
+         {LtsMode::Off, LtsMode::Conservative, LtsMode::Extrapolated}) {
+      Test<1>::apply(quadrature, lts_mode);
+      Test<2>::apply(quadrature, lts_mode);
+      Test<3>::apply(quadrature, lts_mode);
     }
   }
 
   domain::creators::register_derived_with_charm();
-  test_nonconforming_blocks(false);
+  test_nonconforming_blocks(LtsMode::Off);
 
   static_assert(
       tt::assert_conforms_to_v<evolution::dg::Initialization::ProjectMortars<1>,

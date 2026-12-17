@@ -163,10 +163,18 @@ struct Mortars {
             db::get<::domain::Tags::NeighborMesh<Dim>>(box));
     typename Tags::MortarDataHistory<Dim>::type boundary_data_history{};
     for (const auto& mortar_id_and_data : mortar_data) {
-      if (mortar_infos.at(mortar_id_and_data.first).time_stepping_policy() ==
-          LtsMode::Conservative) {
-        // default initialize data
-        boundary_data_history[mortar_id_and_data.first];
+      const auto time_stepping_policy =
+          mortar_infos.at(mortar_id_and_data.first).time_stepping_policy();
+      switch (time_stepping_policy) {
+        case LtsMode::Off:
+          break;
+        case LtsMode::Conservative:
+        case LtsMode::Extrapolated:
+          // default initialize data
+          boundary_data_history[mortar_id_and_data.first];
+          break;
+        default:
+          ERROR("Unhandled time-stepping policy: " << time_stepping_policy);
       }
     }
     ::Initialization::mutate_assign<simple_tags>(
