@@ -30,6 +30,8 @@
 #include "ParallelAlgorithms/Amr/Policies/Limits.hpp"
 #include "ParallelAlgorithms/Amr/Policies/Policies.hpp"
 #include "ParallelAlgorithms/Amr/Policies/Tags.hpp"
+#include "ParallelAlgorithms/Amr/Protocols/AmrMetavariables.hpp"
+#include "Utilities/ProtocolHelpers.hpp"
 #include "Utilities/StdHelpers.hpp"
 #include "Utilities/TMPL.hpp"
 
@@ -54,7 +56,16 @@ struct Component {
 struct Metavariables {
   static constexpr size_t volume_dim = 1;
   using component_list = tmpl::list<Component<Metavariables>>;
+  struct amr : tt::ConformsTo<::amr::protocols::AmrMetavariables> {
+    using element_array = Component<Metavariables>;
+    using projectors = tmpl::list<>;
+    static constexpr bool p_refine_only_in_event = false;
+    static constexpr bool keep_coarse_grids = false;
+  };
 };
+
+static_assert(tt::assert_conforms_to_v<Metavariables::amr,
+                                       ::amr::protocols::AmrMetavariables>);
 
 void check(const ActionTesting::MockRuntimeSystem<Metavariables>& runner,
            const ElementId<1>& id, const amr::Info<1>& expected_info,

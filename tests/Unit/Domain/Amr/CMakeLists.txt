@@ -20,6 +20,7 @@ target_link_libraries(
   ${LIBRARY}
   PRIVATE
   Amr
+  AmrPolicies
   Boost::boost
   DataStructures
   DataStructuresHelpers
