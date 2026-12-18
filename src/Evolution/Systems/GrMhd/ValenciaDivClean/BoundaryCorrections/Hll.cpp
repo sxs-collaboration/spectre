@@ -442,9 +442,9 @@ void Hll::dg_boundary_terms(
   fast_min = min(0., get(fast_ingoing_char_speed_int),
                  -get(fast_outgoing_char_speed_ext));
   largest_lprod = largest_max * largest_min;
-  one_over_largest_dl = 1.0 / max(largest_max - largest_min, 1.0e-30);
+  one_over_largest_dl = 1.0 / (largest_max - largest_min);
   fast_lprod = fast_max * fast_min;
-  one_over_fast_dl = 1.0 / max(fast_max - fast_min, 1.0e-30);
+  one_over_fast_dl = 1.0 / (fast_max - fast_min);
 
   // The HLL flux of one component for the bounds l_max, l_min, with
   // lprod = l_max l_min.
