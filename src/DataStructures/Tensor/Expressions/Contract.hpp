@@ -556,10 +556,9 @@ struct TensorContract
   /// involves many tensor operations.
   static constexpr bool evaluate_terms_separately = leg_length == 0;
 
-  explicit TensorContract(
+  constexpr explicit TensorContract(
       const TensorExpression<T, X, Symm, IndexList, ArgsList>& t)
       : t_(~t) {}
-  ~TensorContract() override = default;
 
   /// \brief Assert that the LHS tensor of the equation does not also appear in
   /// this expression's subtree
