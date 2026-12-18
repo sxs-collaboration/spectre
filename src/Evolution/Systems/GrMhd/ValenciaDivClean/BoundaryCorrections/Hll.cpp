@@ -210,8 +210,8 @@ double Hll::dg_package_data(
   // own lapse, shift and spatial metric (see the class documentation). All
   // variables but the divergence cleaning pair use them, combined with the
   // neighbor's by the same two-sided min/max in dg_boundary_terms. Without a
-  // magnetic field they are the largest speeds. With a magnetic field they
-  // are the hydro speeds with c_s replaced by a:
+  // magnetic field they are copies of the largest speeds packaged above. With
+  // a magnetic field they are the hydro speeds with c_s replaced by a:
   //   lambda^pm = alpha / (1 - v^2 a^2) [v_n (1 - a^2)
   //               pm sqrt(a^2 (1 - v^2) (1 - v^2 a^2 - v_n^2 (1 - a^2)))]
   //               - beta_n,
@@ -421,69 +421,78 @@ void Hll::dg_boundary_terms(
       temp_buffer{num_points};
   auto& largest_max = get(get<::Tags::TempScalar<0>>(temp_buffer));
   auto& largest_min = get(get<::Tags::TempScalar<1>>(temp_buffer));
-  auto& largest_lprod = get(get<::Tags::TempScalar<2>>(temp_buffer));
-  auto& one_over_largest_dl = get(get<::Tags::TempScalar<3>>(temp_buffer));
+  auto& largest_lambdas_product = get(get<::Tags::TempScalar<2>>(temp_buffer));
+  auto& one_over_largest_lambda_max_minus_min =
+      get(get<::Tags::TempScalar<3>>(temp_buffer));
   auto& fast_max = get(get<::Tags::TempScalar<4>>(temp_buffer));
   auto& fast_min = get(get<::Tags::TempScalar<5>>(temp_buffer));
-  auto& fast_lprod = get(get<::Tags::TempScalar<6>>(temp_buffer));
-  auto& one_over_fast_dl = get(get<::Tags::TempScalar<7>>(temp_buffer));
+  auto& fast_lambdas_product = get(get<::Tags::TempScalar<6>>(temp_buffer));
+  auto& one_over_fast_lambda_max_minus_min =
+      get(get<::Tags::TempScalar<7>>(temp_buffer));
 
-  // Light-speed bounds for the divergence cleaning pair (Phi and the normal
-  // magnetic field).
+  // The divergence cleaning pair (Phi and the normal magnetic field) uses
+  // bounds from the largest speeds, which are the light speeds on a side with
+  // a magnetic field. The other variables use bounds from the fast speeds,
+  // which are also the light speeds in the atmosphere. The exterior packaged
+  // its speeds with its own outward normal, which points the other way, so its
+  // speeds enter with a minus sign and with ingoing and outgoing swapped.
   largest_max = max(0., get(largest_outgoing_char_speed_int),
                     -get(largest_ingoing_char_speed_ext));
   largest_min = min(0., get(largest_ingoing_char_speed_int),
                     -get(largest_outgoing_char_speed_ext));
-  // Fast-magnetosonic bounds for the other variables, from the two sides' own
-  // speeds. The exterior packaged its speeds against its own outward normal,
-  // hence the signs. In the atmosphere these are the light speeds.
   fast_max = max(0., get(fast_outgoing_char_speed_int),
                  -get(fast_ingoing_char_speed_ext));
   fast_min = min(0., get(fast_ingoing_char_speed_int),
                  -get(fast_outgoing_char_speed_ext));
-  largest_lprod = largest_max * largest_min;
-  one_over_largest_dl = 1.0 / (largest_max - largest_min);
-  fast_lprod = fast_max * fast_min;
-  one_over_fast_dl = 1.0 / (fast_max - fast_min);
+  // Precompute the two expressions of each pair of bounds that every
+  // component uses.
+  largest_lambdas_product = largest_max * largest_min;
+  one_over_largest_lambda_max_minus_min = 1.0 / (largest_max - largest_min);
+  fast_lambdas_product = fast_max * fast_min;
+  one_over_fast_lambda_max_minus_min = 1.0 / (fast_max - fast_min);
 
-  // The HLL flux of one component for the bounds l_max, l_min, with
-  // lprod = l_max l_min.
+  // hll() computes the HLL boundary correction of one component, which is G in
+  // the weak form and G - F_int in the strong form.
   const auto hll = [&weak](const gsl::not_null<DataVector*> result,
-                           const DataVector& l_max, const DataVector& l_min,
-                           const DataVector& lprod,
-                           const DataVector& one_over_dl,
+                           const DataVector& lambda_max,
+                           const DataVector& lambda_min,
+                           const DataVector& lambdas_product,
+                           const DataVector& one_over_lambda_max_minus_min,
                            const DataVector& u_int, const DataVector& nf_int,
                            const DataVector& u_ext, const DataVector& nf_ext) {
     if (weak) {
-      *result = (l_max * nf_int + l_min * nf_ext + lprod * (u_ext - u_int)) *
-                one_over_dl;
+      *result = (lambda_max * nf_int + lambda_min * nf_ext +
+                 lambdas_product * (u_ext - u_int)) *
+                one_over_lambda_max_minus_min;
     } else {
       *result =
-          (l_min * (nf_int + nf_ext) + lprod * (u_ext - u_int)) * one_over_dl;
+          (lambda_min * (nf_int + nf_ext) + lambdas_product * (u_ext - u_int)) *
+          one_over_lambda_max_minus_min;
     }
   };
 
   hll(make_not_null(&get(*boundary_correction_tilde_d)), fast_max, fast_min,
-      fast_lprod, one_over_fast_dl, get(tilde_d_int),
-      get(normal_dot_flux_tilde_d_int), get(tilde_d_ext),
+      fast_lambdas_product, one_over_fast_lambda_max_minus_min,
+      get(tilde_d_int), get(normal_dot_flux_tilde_d_int), get(tilde_d_ext),
       get(normal_dot_flux_tilde_d_ext));
   hll(make_not_null(&get(*boundary_correction_tilde_ye)), fast_max, fast_min,
-      fast_lprod, one_over_fast_dl, get(tilde_ye_int),
-      get(normal_dot_flux_tilde_ye_int), get(tilde_ye_ext),
+      fast_lambdas_product, one_over_fast_lambda_max_minus_min,
+      get(tilde_ye_int), get(normal_dot_flux_tilde_ye_int), get(tilde_ye_ext),
       get(normal_dot_flux_tilde_ye_ext));
   hll(make_not_null(&get(*boundary_correction_tilde_tau)), fast_max, fast_min,
-      fast_lprod, one_over_fast_dl, get(tilde_tau_int),
-      get(normal_dot_flux_tilde_tau_int), get(tilde_tau_ext),
-      get(normal_dot_flux_tilde_tau_ext));
+      fast_lambdas_product, one_over_fast_lambda_max_minus_min,
+      get(tilde_tau_int), get(normal_dot_flux_tilde_tau_int),
+      get(tilde_tau_ext), get(normal_dot_flux_tilde_tau_ext));
   hll(make_not_null(&get(*boundary_correction_tilde_phi)), largest_max,
-      largest_min, largest_lprod, one_over_largest_dl, get(tilde_phi_int),
+      largest_min, largest_lambdas_product,
+      one_over_largest_lambda_max_minus_min, get(tilde_phi_int),
       get(normal_dot_flux_tilde_phi_int), get(tilde_phi_ext),
       get(normal_dot_flux_tilde_phi_ext));
   for (size_t i = 0; i < 3; ++i) {
     hll(make_not_null(&boundary_correction_tilde_s->get(i)), fast_max, fast_min,
-        fast_lprod, one_over_fast_dl, tilde_s_int.get(i),
-        normal_dot_flux_tilde_s_int.get(i), tilde_s_ext.get(i),
-        normal_dot_flux_tilde_s_ext.get(i));
+        fast_lambdas_product, one_over_fast_lambda_max_minus_min,
+        tilde_s_int.get(i), normal_dot_flux_tilde_s_int.get(i),
+        tilde_s_ext.get(i), normal_dot_flux_tilde_s_ext.get(i));
   }
   // Without a magnetic field on either side, or in the atmosphere, the two
   // pairs of bounds are equal and the split below would recombine into the
@@ -492,18 +501,16 @@ void Hll::dg_boundary_terms(
       std::equal(fast_min.begin(), fast_min.end(), largest_min.begin())) {
     for (size_t i = 0; i < 3; ++i) {
       hll(make_not_null(&boundary_correction_tilde_b->get(i)), fast_max,
-          fast_min, fast_lprod, one_over_fast_dl, tilde_b_int.get(i),
-          normal_dot_flux_tilde_b_int.get(i), tilde_b_ext.get(i),
-          normal_dot_flux_tilde_b_ext.get(i));
+          fast_min, fast_lambdas_product, one_over_fast_lambda_max_minus_min,
+          tilde_b_int.get(i), normal_dot_flux_tilde_b_int.get(i),
+          tilde_b_ext.get(i), normal_dot_flux_tilde_b_ext.get(i));
     }
     return;
   }
-  // The normal part of the magnetic field uses the light-speed bounds, the
-  // tangential part the fast bounds: G(B^i) = G(B_n) n^i + G(B_t^i). The two
-  // sides' normals are opposite up to interpolation, so the split is along
-  // their average m, with n_i n^j = m_i m^j / (m_k m^k), which makes the
-  // correction change sign exactly under the int<->ext swap. Since G is
-  // linear, only m^j needs the division.
+  // From here on, the function computes the split of the magnetic field in the
+  // class documentation. The normal part of tilde_B^i is
+  // m^i m_j tilde_B^j / (m_k m^k), so n_lower holds m_i and n_upper holds
+  // m^i / (m_k m^k).
   auto& n_lower = get<::Tags::Tempi<0, 3, Frame::Inertial>>(temp_buffer);
   auto& n_upper = get<::Tags::TempI<0, 3, Frame::Inertial>>(temp_buffer);
   for (size_t i = 0; i < 3; ++i) {
@@ -519,6 +526,9 @@ void Hll::dg_boundary_terms(
   for (size_t i = 0; i < 3; ++i) {
     n_upper.get(i) *= one_over_n_squared;
   }
+  // On each side, bn = m_j tilde_B^j is the magnetic field along m, and nfbn
+  // is m_j times the normal flux of tilde_B^j. g_bn holds G_light(bn), the HLL
+  // correction of bn with the light-speed bounds.
   auto& bn_int = get(get<::Tags::TempScalar<9>>(temp_buffer));
   auto& bn_ext = get(get<::Tags::TempScalar<10>>(temp_buffer));
   auto& nfbn_int = get(get<::Tags::TempScalar<11>>(temp_buffer));
@@ -536,28 +546,33 @@ void Hll::dg_boundary_terms(
   nfbn_ext = get<0>(normal_dot_flux_tilde_b_ext) * get<0>(n_lower) +
              get<1>(normal_dot_flux_tilde_b_ext) * get<1>(n_lower) +
              get<2>(normal_dot_flux_tilde_b_ext) * get<2>(n_lower);
-  hll(make_not_null(&g_bn), largest_max, largest_min, largest_lprod,
-      one_over_largest_dl, bn_int, nfbn_int, bn_ext, nfbn_ext);
-  // The tangential part, B_t^i = B^i - B_n n^i on each side, in one
-  // expression per component.
+  hll(make_not_null(&g_bn), largest_max, largest_min, largest_lambdas_product,
+      one_over_largest_lambda_max_minus_min, bn_int, nfbn_int, bn_ext,
+      nfbn_ext);
+  // Add the correction of the tangential part,
+  // G_fast(tilde_B^i - bn n_upper^i), and that of the normal part,
+  // g_bn n_upper^i, one component at a time.
   for (size_t i = 0; i < 3; ++i) {
-    const DataVector& n_i = n_upper.get(i);
+    const DataVector& n_upper_i = n_upper.get(i);
     if (weak) {
       boundary_correction_tilde_b->get(i) =
-          (fast_max * (normal_dot_flux_tilde_b_int.get(i) - nfbn_int * n_i) +
-           fast_min * (normal_dot_flux_tilde_b_ext.get(i) - nfbn_ext * n_i) +
-           fast_lprod * ((tilde_b_ext.get(i) - bn_ext * n_i) -
-                         (tilde_b_int.get(i) - bn_int * n_i))) *
-              one_over_fast_dl +
-          g_bn * n_i;
+          (fast_max *
+               (normal_dot_flux_tilde_b_int.get(i) - nfbn_int * n_upper_i) +
+           fast_min *
+               (normal_dot_flux_tilde_b_ext.get(i) - nfbn_ext * n_upper_i) +
+           fast_lambdas_product * ((tilde_b_ext.get(i) - bn_ext * n_upper_i) -
+                                   (tilde_b_int.get(i) - bn_int * n_upper_i))) *
+              one_over_fast_lambda_max_minus_min +
+          g_bn * n_upper_i;
     } else {
       boundary_correction_tilde_b->get(i) =
-          (fast_min * ((normal_dot_flux_tilde_b_int.get(i) - nfbn_int * n_i) +
-                       (normal_dot_flux_tilde_b_ext.get(i) - nfbn_ext * n_i)) +
-           fast_lprod * ((tilde_b_ext.get(i) - bn_ext * n_i) -
-                         (tilde_b_int.get(i) - bn_int * n_i))) *
-              one_over_fast_dl +
-          g_bn * n_i;
+          (fast_min *
+               ((normal_dot_flux_tilde_b_int.get(i) - nfbn_int * n_upper_i) +
+                (normal_dot_flux_tilde_b_ext.get(i) - nfbn_ext * n_upper_i)) +
+           fast_lambdas_product * ((tilde_b_ext.get(i) - bn_ext * n_upper_i) -
+                                   (tilde_b_int.get(i) - bn_int * n_upper_i))) *
+              one_over_fast_lambda_max_minus_min +
+          g_bn * n_upper_i;
     }
   }
 }
