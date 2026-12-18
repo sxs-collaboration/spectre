@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "DataStructures/DataVector.hpp"
 #include "DataStructures/Tensor/EagerMath/DeterminantAndInverse.hpp"
 #include "DataStructures/Tensor/Identity.hpp"
 #include "DataStructures/Tensor/Tensor.hpp"
@@ -28,8 +29,11 @@
 #include "Domain/CoordinateMaps/TimeDependentHelpers.hpp"
 #include "Domain/FunctionsOfTime/FunctionOfTime.hpp"
 #include "Utilities/ErrorHandling/Assert.hpp"
+#include "Utilities/ErrorHandling/Error.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/MakeArray.hpp"
+#include "Utilities/MakeWithValue.hpp"
+#include "Utilities/PrettyType.hpp"
 #include "Utilities/Serialization/CharmPupable.hpp"
 #include "Utilities/TMPL.hpp"
 #include "Utilities/Tuple.hpp"
@@ -467,19 +471,54 @@ auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::jacobian_impl(
 }
 
 namespace detail {
-template <typename T, TimeIndependentMap Map, size_t Dim>
-std::array<T, Dim> get_frame_velocity(
-    const Map& /*the_map*/, const std::array<T, Dim>& /*point*/,
-    const double /*t*/, const FunctionsOfTimeMap& /*funcs_of_time*/) {
-  return std::array<T, Dim>{};
+template <typename T, size_t Dim>
+struct MapDerivatives {
+  tnsr::Ij<T, Dim, Frame::NoFrame> jacobian{};
+  std::array<T, Dim> frame_velocity{};
+};
+
+// Evaluate the derivatives at the input point and advance the point in place.
+template <typename Map, typename T, size_t Dim>
+MapDerivatives<T, Dim> evaluate_map(
+    const gsl::not_null<std::array<T, Dim>*> point, const Map& map,
+    const double time, const FunctionsOfTimeMap& functions_of_time) {
+  MapDerivatives<T, Dim> result{};
+  if constexpr (CoordinateMap_detail::has_combined_coords_frame_velocity_jacs_v<
+                    Dim, Map> and
+                std::is_same_v<T, DataVector>) {
+    map.coords_frame_velocity_jacobian(
+        point, make_not_null(&result.frame_velocity),
+        make_not_null(&result.jacobian), time, functions_of_time);
+  } else {
+    get_jacobian(make_not_null(&result.jacobian), map, *point, time,
+                 functions_of_time, is_jacobian_time_dependent_t<Map, T>{});
+    if constexpr (is_map_time_dependent_v<Map>) {
+      result.frame_velocity =
+          map.frame_velocity(*point, time, functions_of_time);
+    }
+    CoordinateMap_detail::apply_map(point, map, time, functions_of_time,
+                                    is_map_time_dependent_t<Map>{});
+  }
+  return result;
 }
 
-template <typename T, TimeDependentMap Map, size_t Dim>
-std::array<T, Dim> get_frame_velocity(const Map& the_map,
-                                      const std::array<T, Dim>& point,
-                                      const double t,
-                                      const FunctionsOfTimeMap& funcs_of_time) {
-  return the_map.frame_velocity(point, t, funcs_of_time);
+// v_new = v_outer + J_outer v_inner. Reuse the outer map's velocity storage.
+template <bool MapIsTimeDependent, typename T, size_t Dim, typename Frame>
+void compose_frame_velocity(
+    const gsl::not_null<tnsr::I<T, Dim, Frame>*> inner_velocity,
+    const gsl::not_null<MapDerivatives<T, Dim>*> outer) {
+  for (size_t i = 0; i < Dim; ++i) {
+    auto& component = gsl::at(outer->frame_velocity, i);
+    if constexpr (MapIsTimeDependent) {
+      component += outer->jacobian.get(i, 0) * inner_velocity->get(0);
+    } else {
+      component = outer->jacobian.get(i, 0) * inner_velocity->get(0);
+    }
+    for (size_t k = 1; k < Dim; ++k) {
+      component += outer->jacobian.get(i, k) * inner_velocity->get(k);
+    }
+  }
+  *inner_velocity = tnsr::I<T, Dim, Frame>{std::move(outer->frame_velocity)};
 }
 }  // namespace detail
 
@@ -498,103 +537,36 @@ auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::
   Jacobian<T, dim, SourceFrame, TargetFrame> jac{};
   tnsr::I<T, dim, TargetFrame> frame_velocity{};
 
-  tuple_transform(
-      maps_,
-      [&frame_velocity, &jac, &mapped_point, time, &functions_of_time](
-          const auto& map, auto index, const std::tuple<Maps...>& /*maps*/) {
-        constexpr size_t count = decltype(index)::value;
-        using Map = std::decay_t<decltype(map)>;
-        static constexpr bool is_time_dependent =
-            domain::is_map_time_dependent_v<Map>;
-        static constexpr bool use_combined_call =
-            CoordinateMap_detail::has_combined_coords_frame_velocity_jacs_v<
-                dim, Map> and
-            std::is_same_v<T, DataVector>;
-
-        [[maybe_unused]] std::array<T, dim> noframe_frame_velocity{};
-        tnsr::Ij<T, dim, Frame::NoFrame> noframe_jac{};
-        if constexpr (use_combined_call) {
-          map.coords_frame_velocity_jacobian(
-              make_not_null(&mapped_point),
-              make_not_null(&noframe_frame_velocity),
-              make_not_null(&noframe_jac), time, functions_of_time);
-        } else {
-          // if the map is the identity we do not compute it unless it is the
-          // first map, then it is used for initialization
-          if (not(map.is_identity() and count != 0)) {
-            ::domain::detail::get_jacobian(
-                make_not_null(&noframe_jac), map, mapped_point, time,
-                functions_of_time,
-                domain::is_jacobian_time_dependent_t<Map, T>{});
-            if constexpr (is_time_dependent) {
-              noframe_frame_velocity = domain::detail::get_frame_velocity(
-                  map, mapped_point, time, functions_of_time);
-            }
-            CoordinateMap_detail::apply_map(
-                make_not_null(&mapped_point), map, time, functions_of_time,
-                domain::is_map_time_dependent_t<decltype(map)>{});
-          }
-        }
-        if constexpr (count == 0) {
-          for (size_t target = 0; target < dim; ++target) {
-            for (size_t source = 0; source < dim; ++source) {
-              jac.get(target, source) =
-                  std::move(noframe_jac.get(target, source));
-            }
-          }
-          // Set frame velocity
-          if constexpr (is_time_dependent) {
-            for (size_t i = 0; i < dim; ++i) {
-              frame_velocity.get(i) =
-                  std::move(gsl::at(noframe_frame_velocity, i));
-            }
-          } else {
-            // If the first map is time-independent the velocity is
-            // initialized to zero
-            for (size_t i = 0; i < frame_velocity.size(); ++i) {
-              frame_velocity[i] = make_with_value<T>(get<0, 0>(jac), 0.0);
-            }
-          }
-        } else if (LIKELY(not map.is_identity())) {
-          // WARNING: we have assumed that if the map is the identity the frame
-          // velocity is also zero. That is, we do not optimize for the map
-          // being instantaneously zero.
-          ::domain::detail::multiply_jacobian(make_not_null(&jac), noframe_jac);
-
-          if constexpr (is_time_dependent) {
-            for (size_t target_frame_index = 0; target_frame_index < dim;
-                 ++target_frame_index) {
-              for (size_t source_frame_index = 0; source_frame_index < dim;
-                   ++source_frame_index) {
-                gsl::at(noframe_frame_velocity, target_frame_index) +=
-                    noframe_jac.get(target_frame_index, source_frame_index) *
-                    frame_velocity.get(source_frame_index);
-              }
-            }
-          } else {
-            for (size_t target_frame_index = 0; target_frame_index < dim;
-                 ++target_frame_index) {
-              size_t source_frame_index = 0;
-              gsl::at(noframe_frame_velocity, target_frame_index) =
-                  noframe_jac.get(target_frame_index, source_frame_index) *
-                  frame_velocity.get(source_frame_index);
-              for (source_frame_index = 1; source_frame_index < dim;
-                   ++source_frame_index) {
-                gsl::at(noframe_frame_velocity, target_frame_index) +=
-                    noframe_jac.get(target_frame_index, source_frame_index) *
-                    frame_velocity.get(source_frame_index);
-              }
-            }
-          }
-          for (size_t target_frame_index = 0; target_frame_index < dim;
-               ++target_frame_index) {
-            using std::swap;
-            swap(gsl::at(noframe_frame_velocity, target_frame_index),
-                 frame_velocity.get(target_frame_index));
-          }
-        }
-      },
-      maps_);
+  tuple_transform(maps_, [&](const auto& map, auto index) {
+    constexpr bool first_map = decltype(index)::value == 0;
+    constexpr bool map_moves =
+        is_map_time_dependent_v<std::decay_t<decltype(map)>>;
+    // The first map is always evaluated because it initializes the Jacobian
+    // and the frame velocity.
+    //
+    // WARNING: we have assumed that if the map is the identity the frame
+    // velocity is also zero. That is, we do not optimize for the map being
+    // instantaneously the identity.
+    if (not first_map and map.is_identity()) {
+      return;
+    }
+    auto outer = detail::evaluate_map(make_not_null(&mapped_point), map, time,
+                                      functions_of_time);
+    if constexpr (first_map) {
+      std::move(outer.jacobian.begin(), outer.jacobian.end(), jac.begin());
+      if constexpr (map_moves) {
+        frame_velocity =
+            tnsr::I<T, dim, TargetFrame>{std::move(outer.frame_velocity)};
+      } else {
+        frame_velocity =
+            make_with_value<tnsr::I<T, dim, TargetFrame>>(mapped_point[0], 0.0);
+      }
+    } else {
+      detail::multiply_jacobian(make_not_null(&jac), outer.jacobian);
+      detail::compose_frame_velocity<map_moves>(make_not_null(&frame_velocity),
+                                                make_not_null(&outer));
+    }
+  });
   return std::tuple<tnsr::I<T, dim, TargetFrame>,
                     InverseJacobian<T, dim, SourceFrame, TargetFrame>,
                     Jacobian<T, dim, SourceFrame, TargetFrame>,
@@ -602,6 +574,295 @@ auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::
       tnsr::I<T, dim, TargetFrame>(std::move(mapped_point)),
       determinant_and_inverse(jac).second, std::move(jac),
       std::move(frame_velocity)};
+}
+
+namespace detail {
+// The analytic Hessians are optional for the individual maps. Requesting a
+// Hessian that a map does not implement is a runtime error.
+template <typename T, typename Map, size_t Dim>
+tnsr::Ij<T, Dim, Frame::NoFrame> get_hessian_time_space(
+    const Map& the_map, const std::array<T, Dim>& point, const double t,
+    const FunctionsOfTimeMap& funcs_of_time) {
+  if constexpr (requires {
+                  the_map.hessian_time_space(point, t, funcs_of_time);
+                }) {
+    return the_map.hessian_time_space(point, t, funcs_of_time);
+  } else {
+    ERROR("The time-space Hessian is not implemented for the coordinate map "
+          << pretty_type::get_name<Map>() << ".");
+  }
+}
+
+template <typename T, typename Map, size_t Dim>
+std::array<T, Dim> get_hessian_time_time(
+    const Map& the_map, const std::array<T, Dim>& point, const double t,
+    const FunctionsOfTimeMap& funcs_of_time) {
+  if constexpr (requires {
+                  the_map.hessian_time_time(point, t, funcs_of_time);
+                }) {
+    return the_map.hessian_time_time(point, t, funcs_of_time);
+  } else {
+    ERROR("The time-time Hessian is not implemented for the coordinate map "
+          << pretty_type::get_name<Map>() << ".");
+  }
+}
+
+template <typename T, typename Map, size_t Dim>
+tnsr::Ijj<T, Dim, Frame::NoFrame> get_hessian_space_space(
+    const Map& the_map, const std::array<T, Dim>& point, const double t,
+    const FunctionsOfTimeMap& funcs_of_time) {
+  if constexpr (requires {
+                  the_map.hessian_space_space(point, t, funcs_of_time);
+                }) {
+    return the_map.hessian_space_space(point, t, funcs_of_time);
+  } else if constexpr (requires { the_map.hessian_space_space(point); }) {
+    return the_map.hessian_space_space(point);
+  } else {
+    ERROR("The space-space Hessian is not implemented for the coordinate map "
+          << pretty_type::get_name<Map>()
+          << ". It is needed for the space-space Hessian of the composition, "
+             "and for the time Hessians if the map is applied after a "
+             "time-dependent map.");
+  }
+}
+
+// The component maps have no named intermediate frames. Carry their
+// derivatives in NoFrame until the complete map's result is returned.
+template <size_t Dim>
+using MapJacobian = tnsr::Ij<DataVector, Dim, Frame::NoFrame>;
+template <size_t Dim>
+using MapVelocity = tnsr::I<DataVector, Dim, Frame::NoFrame>;
+template <size_t Dim>
+using MapHessian = tnsr::Ijj<DataVector, Dim, Frame::NoFrame>;
+
+template <typename Map, size_t Dim>
+MapJacobian<Dim> spatial_hessian_dot_velocity(
+    const Map& map, const std::array<DataVector, Dim>& point, const double time,
+    const FunctionsOfTimeMap& functions_of_time,
+    const MapVelocity<Dim>& inner_velocity) {
+  const auto spatial_hessian =
+      get_hessian_space_space(map, point, time, functions_of_time);
+  return tenex::evaluate<ti::I, ti::j>(spatial_hessian(ti::I, ti::j, ti::k) *
+                                       inner_velocity(ti::K));
+}
+
+// Differentiate J_outer J_inner. An absent inner Jacobian is the identity.
+template <typename Map, size_t Dim>
+MapDerivatives<DataVector, Dim> compose_time_space_hessian(
+    const gsl::not_null<MapJacobian<Dim>*> dt_inner_jacobian,
+    const gsl::not_null<std::array<DataVector, Dim>*> point, const Map& map,
+    const double time, const FunctionsOfTimeMap& functions_of_time,
+    const std::optional<MapJacobian<Dim>>& inner_jacobian,
+    const std::optional<MapVelocity<Dim>>& inner_velocity) {
+  MapJacobian<Dim> dt_outer_jacobian{};
+  if constexpr (is_map_time_dependent_v<Map>) {
+    dt_outer_jacobian =
+        get_hessian_time_space(map, *point, time, functions_of_time);
+  }
+  if (inner_velocity.has_value()) {
+    // The total derivative along the input is A_outer + S_outer v_inner.
+    auto advective_term = spatial_hessian_dot_velocity(
+        map, *point, time, functions_of_time, *inner_velocity);
+    if constexpr (is_map_time_dependent_v<Map>) {
+      tenex::update<ti::I, ti::j>(
+          make_not_null(&dt_outer_jacobian),
+          dt_outer_jacobian(ti::I, ti::j) + advective_term(ti::I, ti::j));
+    } else {
+      dt_outer_jacobian = std::move(advective_term);
+    }
+  }
+
+  auto outer = evaluate_map(point, map, time, functions_of_time);
+  if (inner_velocity.has_value()) {
+    ASSERT(inner_jacobian.has_value(),
+           "The Jacobian of the preceding maps must be available when one of "
+           "them is time dependent.");
+    *dt_inner_jacobian = tenex::evaluate<ti::I, ti::j>(
+        dt_outer_jacobian(ti::I, ti::k) * (*inner_jacobian)(ti::K, ti::j) +
+        outer.jacobian(ti::I, ti::k) * (*dt_inner_jacobian)(ti::K, ti::j));
+  } else if constexpr (is_map_time_dependent_v<Map>) {
+    if (inner_jacobian.has_value()) {
+      *dt_inner_jacobian = tenex::evaluate<ti::I, ti::j>(
+          dt_outer_jacobian(ti::I, ti::k) * (*inner_jacobian)(ti::K, ti::j));
+    } else {
+      *dt_inner_jacobian = std::move(dt_outer_jacobian);
+    }
+  }
+  return outer;
+}
+
+// a_new = a_outer + (2 A_outer + S_outer v_inner) v_inner + J_outer a_inner.
+template <typename Map, size_t Dim>
+MapDerivatives<DataVector, Dim> compose_time_time_hessian(
+    const gsl::not_null<MapVelocity<Dim>*> inner_acceleration,
+    const gsl::not_null<std::array<DataVector, Dim>*> point, const Map& map,
+    const double time, const FunctionsOfTimeMap& functions_of_time,
+    const std::optional<MapVelocity<Dim>>& inner_velocity) {
+  MapVelocity<Dim> acceleration{};
+  if constexpr (is_map_time_dependent_v<Map>) {
+    acceleration = MapVelocity<Dim>{
+        get_hessian_time_time(map, *point, time, functions_of_time)};
+  }
+  if (inner_velocity.has_value()) {
+    const auto advective_term = spatial_hessian_dot_velocity(
+        map, *point, time, functions_of_time, *inner_velocity);
+    if constexpr (is_map_time_dependent_v<Map>) {
+      const auto mixed_hessian =
+          get_hessian_time_space(map, *point, time, functions_of_time);
+      tenex::update<ti::I>(
+          make_not_null(&acceleration),
+          acceleration(ti::I) + (2.0 * mixed_hessian(ti::I, ti::k) +
+                                 advective_term(ti::I, ti::k)) *
+                                    (*inner_velocity)(ti::K));
+    } else {
+      tenex::evaluate<ti::I>(
+          make_not_null(&acceleration),
+          advective_term(ti::I, ti::k) * (*inner_velocity)(ti::K));
+    }
+  }
+
+  auto outer = evaluate_map(point, map, time, functions_of_time);
+  if (inner_velocity.has_value()) {
+    tenex::update<ti::I>(
+        make_not_null(&acceleration),
+        acceleration(ti::I) +
+            outer.jacobian(ti::I, ti::k) * (*inner_acceleration)(ti::K));
+  }
+  *inner_acceleration = std::move(acceleration);
+  return outer;
+}
+}  // namespace detail
+
+template <typename SourceFrame, typename TargetFrame, typename... Maps>
+template <typename HessianType>
+HessianType CoordinateMap<SourceFrame, TargetFrame, Maps...>::time_hessian_impl(
+    tnsr::I<DataVector, dim, SourceFrame> source_point, const double time,
+    const FunctionsOfTimeMap& functions_of_time) const {
+  static_assert(
+      std::is_same_v<HessianType,
+                     Jacobian<DataVector, dim, SourceFrame, TargetFrame>> or
+          std::is_same_v<HessianType, tnsr::I<DataVector, dim, TargetFrame>>,
+      "HessianType must be the type of the time-space Hessian or of the "
+      "time-time Hessian.");
+  if constexpr (not(is_map_time_dependent_v<Maps> or ...)) {
+    return make_with_value<HessianType>(get<0>(source_point), 0.0);
+  } else {
+    check_functions_of_time(functions_of_time);
+    constexpr bool time_space =
+        std::is_same_v<HessianType,
+                       Jacobian<DataVector, dim, SourceFrame, TargetFrame>>;
+    std::conditional_t<time_space, detail::MapJacobian<dim>,
+                       detail::MapVelocity<dim>>
+        hessian{};
+    std::optional<detail::MapJacobian<dim>> inner_jacobian{};
+    // A disengaged velocity means all preceding nonidentity maps are static.
+    std::optional<detail::MapVelocity<dim>> inner_velocity{};
+    auto point = make_array<DataVector, dim>(std::move(source_point));
+    tuple_transform(maps_, [&](const auto& map, auto index) {
+      // WARNING: as in coords_frame_velocity_jacobians_impl we have assumed
+      // that a map that is the identity is the identity at all times, so
+      // that its time derivatives vanish.
+      if (map.is_identity()) {
+        return;
+      }
+      constexpr bool has_next_map =
+          decltype(index)::value + 1 < sizeof...(Maps);
+      constexpr bool map_moves =
+          is_map_time_dependent_v<std::decay_t<decltype(map)>>;
+      // Both updates evaluate their Hessians at the incoming point before
+      // evaluate_map advances it and supplies the first derivatives.
+      auto outer = [&]() {
+        if constexpr (time_space) {
+          return detail::compose_time_space_hessian(
+              make_not_null(&hessian), make_not_null(&point), map, time,
+              functions_of_time, inner_jacobian, inner_velocity);
+        } else {
+          return detail::compose_time_time_hessian(
+              make_not_null(&hessian), make_not_null(&point), map, time,
+              functions_of_time, inner_velocity);
+        }
+      }();
+      if (inner_velocity.has_value()) {
+        if constexpr (has_next_map) {
+          detail::compose_frame_velocity<map_moves>(
+              make_not_null(&*inner_velocity), make_not_null(&outer));
+        }
+      } else if constexpr (map_moves) {
+        inner_velocity.emplace(std::move(outer.frame_velocity));
+      }
+      if constexpr (time_space and has_next_map) {
+        if (inner_jacobian.has_value()) {
+          detail::multiply_jacobian(make_not_null(&*inner_jacobian),
+                                    outer.jacobian);
+        } else {
+          inner_jacobian = std::move(outer.jacobian);
+        }
+      }
+    });
+    if (not inner_velocity.has_value()) {
+      return make_with_value<HessianType>(point[0], 0.0);
+    }
+    HessianType result{};
+    std::move(hessian.begin(), hessian.end(), result.begin());
+    return result;
+  }
+}
+
+template <typename SourceFrame, typename TargetFrame, typename... Maps>
+auto CoordinateMap<SourceFrame, TargetFrame, Maps...>::hessian_space_space_impl(
+    tnsr::I<DataVector, dim, SourceFrame> source_point, const double time,
+    const FunctionsOfTimeMap& functions_of_time) const
+    -> Hessian<DataVector, dim, SourceFrame, TargetFrame> {
+  check_functions_of_time(functions_of_time);
+  // Disengaged until the first map that is not the identity.
+  std::optional<detail::MapHessian<dim>> inner_hessian{};
+  // Only set if the Hessian is engaged and another map follows.
+  detail::MapJacobian<dim> inner_jacobian{};
+  auto point = make_array<DataVector, dim>(std::move(source_point));
+  tuple_transform(maps_, [&](const auto& map, auto index) {
+    if (map.is_identity()) {
+      return;
+    }
+    using Map = std::decay_t<decltype(map)>;
+    constexpr bool has_next_map = decltype(index)::value + 1 < sizeof...(Maps);
+    auto outer_hessian =
+        detail::get_hessian_space_space(map, point, time, functions_of_time);
+    detail::MapJacobian<dim> outer_jacobian{};
+    if (has_next_map or inner_hessian.has_value()) {
+      detail::get_jacobian(make_not_null(&outer_jacobian), map, point, time,
+                           functions_of_time,
+                           is_jacobian_time_dependent_t<Map, DataVector>{});
+    }
+    if (inner_hessian.has_value()) {
+      // S_new = J_outer S_inner + S_outer(J_inner, J_inner)
+      detail::MapHessian<dim> composed_hessian{};
+      tenex::evaluate<ti::I, ti::j, ti::k>(
+          make_not_null(&composed_hessian),
+          outer_jacobian(ti::I, ti::l) * (*inner_hessian)(ti::L, ti::j, ti::k) +
+              outer_hessian(ti::I, ti::l, ti::m) *
+                  inner_jacobian(ti::L, ti::j) * inner_jacobian(ti::M, ti::k));
+      inner_hessian = std::move(composed_hessian);
+      if constexpr (has_next_map) {
+        detail::multiply_jacobian(make_not_null(&inner_jacobian),
+                                  outer_jacobian);
+      }
+    } else {
+      inner_hessian = std::move(outer_hessian);
+      inner_jacobian = std::move(outer_jacobian);
+    }
+    if constexpr (has_next_map) {
+      CoordinateMap_detail::apply_map(make_not_null(&point), map, time,
+                                      functions_of_time,
+                                      is_map_time_dependent_t<Map>{});
+    }
+  });
+  if (not inner_hessian.has_value()) {
+    return make_with_value<Hessian<DataVector, dim, SourceFrame, TargetFrame>>(
+        point[0], 0.0);
+  }
+  Hessian<DataVector, dim, SourceFrame, TargetFrame> result{};
+  std::move(inner_hessian->begin(), inner_hessian->end(), result.begin());
+  return result;
 }
 
 template <typename SourceFrame, typename TargetFrame, typename... Maps>

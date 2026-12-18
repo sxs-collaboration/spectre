@@ -279,6 +279,56 @@ class CoordinateMapBase : public PUP::able {
                     tnsr::I<DataVector, Dim, TargetFrame>> = 0;
   /// @}
 
+  /*!
+   * \brief Compute the time-space Hessian
+   * \f$\partial_t \partial_j x^{\bar{\imath}}\f$ of the `Maps` at the
+   * point(s) `source_point`, i.e. the time derivative of the Jacobian at fixed
+   * source coordinates \f$\xi^j\f$.
+   *
+   * This is computed from the analytic Hessians of the individual maps
+   * (`hessian_time_space` and `hessian_space_space`). It is unrelated to the
+   * autodiff-based `inv_hessian`. A runtime error occurs if one of the maps
+   * does not implement a Hessian that is needed.
+   */
+  virtual Jacobian<DataVector, Dim, SourceFrame, TargetFrame>
+  hessian_time_space(
+      tnsr::I<DataVector, Dim, SourceFrame> source_point,
+      double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const = 0;
+
+  /*!
+   * \brief Compute the time-time Hessian
+   * \f$\partial_t^2 x^{\bar{\imath}}\f$ of the `Maps` at the point(s)
+   * `source_point`, i.e. the time derivative of the frame velocity at fixed
+   * source coordinates.
+   *
+   * This is computed from the analytic Hessians of the individual maps
+   * (`hessian_time_time`, `hessian_time_space` and `hessian_space_space`). A
+   * runtime error occurs if one of the maps does not implement a Hessian that
+   * is needed.
+   */
+  virtual tnsr::I<DataVector, Dim, TargetFrame> hessian_time_time(
+      tnsr::I<DataVector, Dim, SourceFrame> source_point,
+      double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const = 0;
+
+  /*!
+   * \brief Compute the space-space Hessian
+   * \f$\partial_j \partial_k x^{\bar{\imath}}\f$ of the `Maps` at the
+   * point(s) `source_point`, i.e. the derivative of the Jacobian with respect
+   * to the source coordinates \f$\xi^k\f$.
+   *
+   * This is computed from the analytic Hessians of the individual maps
+   * (`hessian_space_space`). A runtime error occurs if one of the maps does
+   * not implement it. In contrast to the autodiff-based `inv_hessian`, the
+   * maps do not have to support autodiff.
+   */
+  virtual Hessian<DataVector, Dim, SourceFrame, TargetFrame>
+  hessian_space_space(
+      tnsr::I<DataVector, Dim, SourceFrame> source_point,
+      double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const = 0;
+
  private:
   virtual bool is_equal_to(const CoordinateMapBase& other) const = 0;
   friend bool operator==(const CoordinateMapBase& lhs,
@@ -578,6 +628,102 @@ class CoordinateMap
   }
   /// @}
 
+  /*!
+   * \brief Compute the time-space Hessian
+   * \f$\partial_t \partial_j x^{\bar{\imath}}\f$ of the `Maps...` at the
+   * point(s) `source_point`.
+   *
+   * \details Denote the composition of the maps applied so far by
+   * \f$y^k(\xi^j, t)\f$ with Jacobian \f$J^k{}_j\f$, frame velocity
+   * \f$v^k\f$ and time-space Hessian \f$A^k{}_j\f$. Applying the next map
+   * \f$x^i(y^k, t)\f$ with Jacobian \f$\hat{J}^i{}_k\f$, time-space
+   * Hessian \f$\hat{A}^i{}_k\f$ and space-space Hessian
+   * \f$\hat{S}^i{}_{km}\f$ gives
+   *
+   * \f{align*}{
+   *   \partial_t \partial_j x^i = \hat{J}^i{}_k A^k{}_j
+   *     + \hat{A}^i{}_k J^k{}_j + \hat{S}^i{}_{km} J^k{}_j v^m.
+   * \f}
+   *
+   * Each time-dependent map must therefore provide `hessian_time_space`, and
+   * each map that is applied after a time-dependent map must also provide
+   * `hessian_space_space`. Time-independent maps have a vanishing time-space
+   * Hessian. If none of the maps is time dependent the result is zero and the
+   * maps are not evaluated.
+   *
+   * Maps that are the identity are skipped, so they need no Hessians and do
+   * not count as time dependent for the maps that are applied after them.
+   *
+   * \warning As in `coords_frame_velocity_jacobians`, a time-dependent map
+   * that is the identity is assumed to be the identity at all times.
+   */
+  Jacobian<DataVector, dim, SourceFrame, TargetFrame> hessian_time_space(
+      tnsr::I<DataVector, dim, SourceFrame> source_point,
+      const double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const override {
+    return time_hessian_impl<
+        Jacobian<DataVector, dim, SourceFrame, TargetFrame>>(
+        std::move(source_point), time, functions_of_time);
+  }
+
+  /*!
+   * \brief Compute the time-time Hessian
+   * \f$\partial_t^2 x^{\bar{\imath}}\f$ of the `Maps...` at the point(s)
+   * `source_point`.
+   *
+   * \details With the notation of `hessian_time_space`, and denoting the
+   * time-time Hessian of the maps applied so far by \f$a^k\f$ and of the next
+   * map by \f$\hat{a}^i\f$, the composition is
+   *
+   * \f{align*}{
+   *   \partial_t^2 x^i = \hat{a}^i + \hat{J}^i{}_k a^k
+   *     + 2 \hat{A}^i{}_k v^k + \hat{S}^i{}_{km} v^k v^m.
+   * \f}
+   *
+   * Each time-dependent map must therefore provide `hessian_time_time`. Each
+   * map that is applied after a time-dependent map must also provide
+   * `hessian_space_space` and, if it is time dependent itself,
+   * `hessian_time_space`. The time-space Hessian of the composition is not
+   * needed, so it is not computed. If none of the maps is time dependent the
+   * result is zero and the maps are not evaluated.
+   *
+   * Maps that are the identity are skipped as in `hessian_time_space`, with
+   * the same assumption.
+   */
+  tnsr::I<DataVector, dim, TargetFrame> hessian_time_time(
+      tnsr::I<DataVector, dim, SourceFrame> source_point,
+      const double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const override {
+    return time_hessian_impl<tnsr::I<DataVector, dim, TargetFrame>>(
+        std::move(source_point), time, functions_of_time);
+  }
+
+  /*!
+   * \brief Compute the space-space Hessian
+   * \f$\partial_j \partial_l x^{\bar{\imath}}\f$ of the `Maps...` at the
+   * point(s) `source_point`.
+   *
+   * \details With the notation of `hessian_time_space`, and denoting the
+   * space-space Hessian of the maps applied so far by \f$S^k{}_{jl}\f$, the
+   * composition is
+   *
+   * \f{align*}{
+   *   \partial_j \partial_l x^i = \hat{J}^i{}_k S^k{}_{jl}
+   *     + \hat{S}^i{}_{km} J^k{}_j J^m{}_l.
+   * \f}
+   *
+   * Each map must therefore provide `hessian_space_space`, also if none of
+   * the maps is time dependent. Maps that are the identity are skipped, so
+   * they need no Hessian.
+   */
+  Hessian<DataVector, dim, SourceFrame, TargetFrame> hessian_space_space(
+      tnsr::I<DataVector, dim, SourceFrame> source_point,
+      const double time = std::numeric_limits<double>::signaling_NaN(),
+      const FunctionsOfTimeMap& functions_of_time = {}) const override {
+    return hessian_space_space_impl(std::move(source_point), time,
+                                    functions_of_time);
+  }
+
   WRAPPED_PUPable_decl_base_template(  // NOLINT
       SINGLE_ARG(CoordinateMapBase<SourceFrame, TargetFrame, dim>),
       CoordinateMap);
@@ -683,6 +829,15 @@ class CoordinateMap
              tnsr::I<T, dim, TargetFrame>>
   coords_frame_velocity_jacobians_impl(
       tnsr::I<T, dim, SourceFrame> source_point, double time,
+      const FunctionsOfTimeMap& functions_of_time) const;
+
+  template <typename HessianType>
+  HessianType time_hessian_impl(
+      tnsr::I<DataVector, dim, SourceFrame> source_point, double time,
+      const FunctionsOfTimeMap& functions_of_time) const;
+
+  Hessian<DataVector, dim, SourceFrame, TargetFrame> hessian_space_space_impl(
+      tnsr::I<DataVector, dim, SourceFrame> source_point, double time,
       const FunctionsOfTimeMap& functions_of_time) const;
 
   std::tuple<Maps...> maps_;
