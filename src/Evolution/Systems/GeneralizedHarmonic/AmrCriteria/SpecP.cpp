@@ -39,8 +39,10 @@ void add_squared_power_monitors(
 }
 }  // namespace
 
-SpecP::SpecP(const double relative_truncation_target)
-    : relative_truncation_target_(relative_truncation_target) {}
+SpecP::SpecP(const double relative_truncation_target,
+             const double max_pile_up_modes)
+    : relative_truncation_target_(relative_truncation_target),
+      max_pile_up_modes_(max_pile_up_modes) {}
 
 SpecP::SpecP(CkMigrateMessage* msg) : amr::Criterion(msg) {}
 
@@ -72,6 +74,12 @@ std::array<amr::Flag, 3> SpecP::impl(
   // SpEC only removes a mode if the truncation error predicted for one less
   // mode is below the target by 0.1 in log10, i.e. by a factor of 10^0.1.
   constexpr double coarsening_margin = 1.2589254117941673;
+  // SpEC only adds a mode if the number of pile-up modes is below the maximum
+  // by this buffer, so that the added mode is not removed again right away.
+  constexpr double pile_up_buffer = 1.5;
+  // SpEC removes a pile-up mode if there are still too many pile-up modes
+  // with one mode less. It allows for an error of 0.1 in their number.
+  constexpr double one_pile_up_mode = 1.1;
   auto result = make_array<3>(amr::Flag::DoNothing);
   for (size_t d = 0; d < 3; ++d) {
     if (mesh.extents(d) < gsl::at(filtered_modes, d) + 2) {
@@ -87,6 +95,7 @@ std::array<amr::Flag, 3> SpecP::impl(
     bool any_group_is_nonzero = false;
     double error = 0.0;
     double error_with_one_less_mode = 0.0;
+    double number_of_pile_up_modes = std::numeric_limits<double>::infinity();
     for (auto& group_power : group_powers) {
       DataVector& power = gsl::at(group_power, d);
       power = sqrt(power);
@@ -107,19 +116,36 @@ std::array<amr::Flag, 3> SpecP::impl(
                          PowerMonitors::relative_truncation_error(
                              power, number_of_unfiltered_modes - 1))
               : std::numeric_limits<double>::infinity();
-      // The group with the larger error decides.
+      const double group_pile_up_modes =
+          PowerMonitors::spec_convergence_rate_and_number_of_pile_up_modes(
+              power, gsl::at(filtered_modes, d))
+              .number_of_pile_up_modes;
+      // The group with the larger error decides, and the group with the
+      // smaller number of pile-up modes.
       error = std::max(error, group_error);
       error_with_one_less_mode =
           std::max(error_with_one_less_mode, group_error_with_one_less_mode);
+      number_of_pile_up_modes =
+          std::min(number_of_pile_up_modes, group_pile_up_modes);
     }
     if (not any_group_is_nonzero) {
       continue;
     }
-    if (error > relative_truncation_target_) {
-      gsl::at(result, d) = amr::Flag::IncreaseResolution;
-    } else if (coarsening_margin * error_with_one_less_mode <=
-               relative_truncation_target_) {
+    const bool remove_pile_up_mode =
+        number_of_pile_up_modes > max_pile_up_modes_ and
+        (number_of_pile_up_modes - one_pile_up_mode > max_pile_up_modes_ or
+         error_with_one_less_mode < relative_truncation_target_);
+    const bool remove_unneeded_mode =
+        coarsening_margin * error_with_one_less_mode <=
+        relative_truncation_target_;
+    const bool add_mode =
+        error > relative_truncation_target_ and
+        number_of_pile_up_modes <=
+            std::max(1.0, max_pile_up_modes_ - pile_up_buffer);
+    if (remove_pile_up_mode or remove_unneeded_mode) {
       gsl::at(result, d) = amr::Flag::DecreaseResolution;
+    } else if (add_mode) {
+      gsl::at(result, d) = amr::Flag::IncreaseResolution;
     }
   }
   return result;
@@ -128,6 +154,7 @@ std::array<amr::Flag, 3> SpecP::impl(
 void SpecP::pup(PUP::er& p) {
   amr::Criterion::pup(p);
   p | relative_truncation_target_;
+  p | max_pile_up_modes_;
 }
 
 PUP::able::PUP_ID SpecP::my_PUP_ID = 0;  // NOLINT

@@ -6,6 +6,7 @@
 
 #include "Framework/TestingFramework.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -399,6 +400,286 @@ void test_pile_up_modes(const gsl::not_null<std::mt19937*> gen) {
           power_monitor_with_known_slope, filtered_modes)
           .number_of_pile_up_modes;
   CHECK(pile_up_modes_zero_convergence == 0.0);
+}
+
+// A power monitor that falls off by `rate` orders of magnitude per mode up to
+// the given mode, and by `tail_rate` orders of magnitude per mode above it.
+DataVector power_monitor_with_tail(const size_t number_of_modes,
+                                   const double rate,
+                                   const size_t last_converging_mode,
+                                   const double tail_rate) {
+  DataVector result(number_of_modes);
+  for (size_t k = 0; k < number_of_modes; ++k) {
+    result[k] =
+        k <= last_converging_mode
+            ? pow(10.0, -rate * static_cast<double>(k))
+            : pow(10.0, -rate * static_cast<double>(last_converging_mode) -
+                            tail_rate *
+                                static_cast<double>(k - last_converging_mode));
+  }
+  return result;
+}
+
+DataVector power_monitor_from_log(const std::vector<double>& log_power) {
+  DataVector result(log_power.size());
+  for (size_t k = 0; k < log_power.size(); ++k) {
+    result[k] = pow(10.0, log_power[k]);
+  }
+  return result;
+}
+
+// The slope of the least-squares fit of a line to the modes `first` to `last`,
+// and the error of the slope.
+std::array<double, 2> slope_and_error(const std::vector<double>& log_power,
+                                      const size_t first, const size_t last) {
+  const auto number_of_points = static_cast<double>(last - first + 1);
+  double mean_mode = 0.0;
+  double mean_log_power = 0.0;
+  for (size_t k = first; k <= last; ++k) {
+    mean_mode += static_cast<double>(k) / number_of_points;
+    mean_log_power += log_power[k] / number_of_points;
+  }
+  double variance_of_modes = 0.0;
+  double covariance = 0.0;
+  for (size_t k = first; k <= last; ++k) {
+    variance_of_modes += square(static_cast<double>(k) - mean_mode);
+    covariance +=
+        (static_cast<double>(k) - mean_mode) * (log_power[k] - mean_log_power);
+  }
+  const double slope = covariance / variance_of_modes;
+  double sum_of_squared_residuals = 0.0;
+  for (size_t k = first; k <= last; ++k) {
+    sum_of_squared_residuals +=
+        square(log_power[k] - mean_log_power -
+               slope * (static_cast<double>(k) - mean_mode));
+  }
+  return {{slope, last - first < 2
+                      ? 0.0
+                      : sqrt(sum_of_squared_residuals /
+                             (number_of_points - 2.0) / variance_of_modes)}};
+}
+
+// The contribution of a mode to the number of pile up modes
+double pile_up_term(const double local_slope, const double convergence_rate) {
+  return exp(-32.0 * square(std::max(0.0, -local_slope) / convergence_rate));
+}
+
+void test_spec_convergence_rate_and_pile_up_modes(
+    const gsl::not_null<std::mt19937*> gen) {
+  const auto info = [](const DataVector& power_monitor,
+                       const size_t number_of_filtered_modes) {
+    return PowerMonitors::spec_convergence_rate_and_number_of_pile_up_modes(
+        power_monitor, number_of_filtered_modes);
+  };
+  const Approx custom_approx = Approx::custom().epsilon(1.e-10).scale(1.0);
+  std::uniform_real_distribution<> rate_dis(1.0, 2.0);
+  const double rate = rate_dis(*gen);
+  CAPTURE(rate);
+  {
+    INFO("Power law");
+    DataVector power_monitor = power_monitor_with_tail(12, rate, 11, 0.0);
+    // The filtered modes are ignored.
+    power_monitor[10] = 1.0;
+    power_monitor[11] = 1.0;
+    const auto result = info(power_monitor, 2);
+    CHECK(result.convergence_rate == custom_approx(rate));
+    CHECK(result.number_of_pile_up_modes < 1.e-10);
+    // An offset of the power does not matter.
+    const auto shifted_result = info(DataVector(1.e-5 * power_monitor), 2);
+    CHECK(shifted_result.convergence_rate == custom_approx(rate));
+    CHECK(shifted_result.number_of_pile_up_modes < 1.e-10);
+    // The fits to these modes can be exact, so that their errors vanish.
+    const auto exact_result =
+        info(DataVector{1.0, 0.1, 0.01, 1.e-3, 1.e-4, 1.e-5}, 0);
+    CHECK(exact_result.convergence_rate == custom_approx(1.0));
+    CHECK(exact_result.number_of_pile_up_modes < 1.e-10);
+  }
+  {
+    INFO("Flat tail");
+    // The modes of the tail count as one pile up mode each. The modes just
+    // below the tail count as a fraction of a pile up mode.
+    const size_t number_of_modes = 20;
+    const size_t number_of_filtered_modes = 2;
+    for (size_t expected_pile_up_modes = 1; expected_pile_up_modes <= 12;
+         ++expected_pile_up_modes) {
+      CAPTURE(expected_pile_up_modes);
+      const size_t last_converging_mode = number_of_modes -
+                                          number_of_filtered_modes -
+                                          expected_pile_up_modes - 1;
+      const auto power_monitor = power_monitor_with_tail(
+          number_of_modes, rate, last_converging_mode, 0.0);
+      const auto result = info(power_monitor, number_of_filtered_modes);
+      CHECK(static_cast<size_t>(std::floor(result.number_of_pile_up_modes)) ==
+            expected_pile_up_modes);
+      // The filtered modes are ignored.
+      DataVector unfiltered_power_monitor(number_of_modes -
+                                          number_of_filtered_modes);
+      for (size_t k = 0; k < unfiltered_power_monitor.size(); ++k) {
+        unfiltered_power_monitor[k] = power_monitor[k];
+      }
+      const auto unfiltered_result = info(unfiltered_power_monitor, 0);
+      CHECK(unfiltered_result.convergence_rate == result.convergence_rate);
+      CHECK(unfiltered_result.number_of_pile_up_modes ==
+            result.number_of_pile_up_modes);
+    }
+  }
+  {
+    INFO("Tail with increasing power");
+    // The four modes of the tail increase, so the highest of them cannot be
+    // judged. The other three and the two modes below them have no local
+    // convergence, so they count as one pile up mode each.
+    const auto result = info(power_monitor_with_tail(12, 1.0, 7, -0.5), 0);
+    CHECK(result.convergence_rate == approx(1.0).epsilon(1.e-2));
+    CHECK(result.number_of_pile_up_modes > 5.0);
+    CHECK(result.number_of_pile_up_modes < 5.5);
+    // If the power increases everywhere, then all modes that can be judged
+    // are pile up modes.
+    const auto increasing_result =
+        info(power_monitor_with_tail(12, -rate, 11, 0.0), 0);
+    CHECK(increasing_result.convergence_rate == custom_approx(-rate));
+    CHECK(increasing_result.number_of_pile_up_modes == custom_approx(10.0));
+  }
+  {
+    INFO("Tail that begins at the first mode");
+    const auto result = info(power_monitor_with_tail(10, rate, 1, 0.0), 0);
+    CHECK(result.number_of_pile_up_modes == custom_approx(8.0));
+  }
+  {
+    INFO("Noisy spectrum");
+    // The expected values are from a Python copy of SpEC's
+    // `ComputeGridDiagnostics`.
+    const auto result =
+        info(power_monitor_from_log({0.3, -0.6, -1.9, -2.4, -3.8, -4.5, -5.2,
+                                     -6.6, -7.1, -8.4, -8.9, -9.6, -9.9, -10.3,
+                                     -10.2, -10.4, -11.0, -12.5}),
+             2);
+    CHECK(result.convergence_rate == custom_approx(0.8903878140919246));
+    CHECK(result.number_of_pile_up_modes == custom_approx(1.8016536711086848));
+  }
+  {
+    INFO("Five modes");
+    // The convergence rate averages the fit to the lowest four modes and the
+    // fit to all five modes.
+    const std::vector<double> log_power{0.0, -1.5, -2.4, -2.5, -2.55};
+    const auto lowest_modes = slope_and_error(log_power, 0, 3);
+    const auto all_modes = slope_and_error(log_power, 0, 4);
+    const double epsilon = 1.e-3 * std::max(lowest_modes[1], all_modes[1]);
+    const double weight_of_lowest_modes = 1.0 / (epsilon + lowest_modes[1]);
+    const double weight_of_all_modes = 1.0 / (epsilon + all_modes[1]);
+    const double expected_convergence_rate =
+        -(weight_of_lowest_modes * lowest_modes[0] +
+          weight_of_all_modes * all_modes[0]) /
+        (weight_of_lowest_modes + weight_of_all_modes);
+    const auto result = info(power_monitor_from_log(log_power), 0);
+    CHECK(result.convergence_rate == custom_approx(expected_convergence_rate));
+    const double expected_pile_up_modes =
+        pile_up_term(slope_and_error(log_power, 1, 4)[0],
+                     expected_convergence_rate) +
+        pile_up_term(slope_and_error(log_power, 2, 4)[0],
+                     expected_convergence_rate) +
+        pile_up_term(slope_and_error(log_power, 3, 4)[0],
+                     expected_convergence_rate);
+    // Make sure that this checks more than the highest mode.
+    CHECK(expected_pile_up_modes > 1.1);
+    CHECK(result.number_of_pile_up_modes ==
+          custom_approx(expected_pile_up_modes));
+  }
+  {
+    INFO("Four modes");
+    // The convergence rate is given by the fit to all four modes.
+    const std::vector<double> log_power{0.0, -1.5, -2.0, -2.1};
+    const double expected_convergence_rate =
+        -slope_and_error(log_power, 0, 3)[0];
+    const auto result = info(power_monitor_from_log(log_power), 0);
+    CHECK(result.convergence_rate == custom_approx(expected_convergence_rate));
+    CHECK(result.number_of_pile_up_modes ==
+          custom_approx(pile_up_term(slope_and_error(log_power, 1, 3)[0],
+                                     expected_convergence_rate) +
+                        pile_up_term(slope_and_error(log_power, 2, 3)[0],
+                                     expected_convergence_rate)));
+  }
+  {
+    INFO("Three modes");
+    const std::vector<double> log_power{0.0, -1.0, -1.2, -3.0};
+    const auto power_monitor = power_monitor_from_log(log_power);
+    DataVector three_modes(3);
+    for (size_t k = 0; k < 3; ++k) {
+      three_modes[k] = power_monitor[k];
+    }
+    const auto result = info(three_modes, 0);
+    CHECK(result.convergence_rate == custom_approx(0.6));
+    CHECK(result.number_of_pile_up_modes ==
+          custom_approx(pile_up_term(-0.2, 0.6)));
+    // SpEC fits four modes for the convergence rate, even if one of them is
+    // filtered.
+    const double expected_convergence_rate =
+        -slope_and_error(log_power, 0, 3)[0];
+    const auto filtered_result = info(power_monitor, 1);
+    CHECK(filtered_result.convergence_rate ==
+          custom_approx(expected_convergence_rate));
+    CHECK(filtered_result.number_of_pile_up_modes ==
+          custom_approx(pile_up_term(-0.2, expected_convergence_rate)));
+  }
+  {
+    INFO("Fewer than three modes");
+    const DataVector power_monitor{1.0, 1.e-2, 1.e-5, 1.e-6};
+    for (size_t number_of_filtered_modes = 2; number_of_filtered_modes <= 4;
+         ++number_of_filtered_modes) {
+      CAPTURE(number_of_filtered_modes);
+      const auto result = info(power_monitor, number_of_filtered_modes);
+      CHECK(result.convergence_rate ==
+            custom_approx(number_of_filtered_modes == 2 ? 2.0 : 0.0));
+      CHECK(result.number_of_pile_up_modes == 0.0);
+    }
+    const auto result = info(DataVector{1.0, 1.e-2}, 0);
+    CHECK(result.convergence_rate == custom_approx(2.0));
+    CHECK(result.number_of_pile_up_modes == 0.0);
+  }
+  {
+    INFO("Modes that are zero");
+    // The odd modes vanish, as they do for an even function.
+    DataVector power_monitor = power_monitor_with_tail(14, rate, 13, 0.0);
+    DataVector power_monitor_with_flat_tail =
+        power_monitor_with_tail(14, rate, 6, 0.0);
+    for (size_t k = 1; k < 14; k += 2) {
+      power_monitor[k] = 0.0;
+      power_monitor_with_flat_tail[k] = 0.0;
+    }
+    const auto result = info(power_monitor, 2);
+    CHECK(result.convergence_rate == custom_approx(rate));
+    CHECK(result.number_of_pile_up_modes < 1.e-10);
+    // The modes 6, 8 and 10 are equal. Mode 10 is the highest unfiltered
+    // nonzero mode, so it cannot be judged.
+    const auto result_with_flat_tail = info(power_monitor_with_flat_tail, 2);
+    CHECK(result_with_flat_tail.number_of_pile_up_modes > 2.0);
+    CHECK(result_with_flat_tail.number_of_pile_up_modes < 3.0);
+  }
+  {
+    INFO("Spectra without information");
+    DataVector nearly_constant(8);
+    for (size_t k = 0; k < nearly_constant.size(); ++k) {
+      nearly_constant[k] = 3.0 * (1.0 - 1.e-12 * static_cast<double>(k));
+    }
+    for (const auto& power_monitor :
+         {DataVector(8, 0.0), DataVector(8, 3.0), DataVector(1, 3.0),
+          DataVector{3.0, 0.0, 0.0, 0.0, 0.0}, nearly_constant, DataVector{}}) {
+      CAPTURE(power_monitor);
+      const auto result = info(power_monitor, 0);
+      CHECK(result.convergence_rate == 0.0);
+      CHECK(result.number_of_pile_up_modes == 0.0);
+    }
+    // The unfiltered modes do not converge at all.
+    const auto result = info(DataVector{3.0, 3.0, 3.0, 3.0, 3.0, 1.0}, 1);
+    CHECK(result.convergence_rate == 0.0);
+    CHECK(result.number_of_pile_up_modes == 0.0);
+  }
+#ifdef SPECTRE_DEBUG
+  CHECK_THROWS_WITH(
+      info(DataVector(4, 1.0), 5),
+      Catch::Matchers::ContainsSubstring(
+          "The power monitor has 4 modes, which is fewer than the number of "
+          "filtered modes 5."));
+#endif
 }
 
 void test_spherical_shell_radial_power_monitor() {
@@ -921,6 +1202,7 @@ SPECTRE_TEST_CASE("Unit.Numerical.LinearOperators.PowerMonitors",
   test_relative_truncation_error_linear_function();
   test_convergence_rate(make_not_null(&gen));
   test_pile_up_modes(make_not_null(&gen));
+  test_spec_convergence_rate_and_pile_up_modes(make_not_null(&gen));
   test_spherical_shell_radial_power_monitor();
   test_spherical_shell_angular_power_monitor();
   test_power_monitors_fourier(make_not_null(&gen));
