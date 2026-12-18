@@ -53,6 +53,12 @@ template <typename DataType>
 struct DrConformalFactor : db::SimpleTag {
   using type = Scalar<DataType>;
 };
+/// The logarithmic derivative \f$w = d\ln\bar{r}/d\ln r\f$ of the harmonic
+/// radius \f$\bar{r}\f$ with respect to the areal radius \f$r\f$
+template <typename DataType>
+struct DlogHarmonicRadiusDlogArealRadius : db::SimpleTag {
+  using type = Scalar<DataType>;
+};
 template <typename DataType>
 struct ArealRadius : db::SimpleTag {
   using type = Scalar<DataType>;
@@ -95,6 +101,7 @@ template <typename DataType>
 using TovVariablesCache = cached_temp_buffer_from_typelist<tmpl::list<
     Tags::MassOverRadius<DataType>, Tags::LogSpecificEnthalpy<DataType>,
     Tags::ConformalFactor<DataType>, Tags::DrConformalFactor<DataType>,
+    Tags::DlogHarmonicRadiusDlogArealRadius<DataType>,
     Tags::ArealRadius<DataType>, Tags::DrArealRadius<DataType>,
     hydro::Tags::SpecificEnthalpy<DataType>,
     hydro::Tags::RestMassDensity<DataType>,
@@ -162,6 +169,10 @@ struct TovVariables {
   void operator()(gsl::not_null<Scalar<DataType>*> dr_conformal_factor,
                   gsl::not_null<Cache*> cache,
                   Tags::DrConformalFactor<DataType> /*meta*/) const;
+  void operator()(
+      gsl::not_null<Scalar<DataType>*> dlog_harmonic_radius_dlog_areal_radius,
+      gsl::not_null<Cache*> cache,
+      Tags::DlogHarmonicRadiusDlogArealRadius<DataType> /*meta*/) const;
   void operator()(gsl::not_null<Scalar<DataType>*> areal_radius,
                   gsl::not_null<Cache*> cache,
                   Tags::ArealRadius<DataType> /*meta*/) const;
@@ -317,9 +328,39 @@ struct TovVariables {
  * (Schwarzschild) radius and $\bar{r}$ is the isotropic radius. See
  * `RelativisticEuler::Solutions::TovSolution` for details.
  *
- * \warning Isotropic coordinates should be used because the metric derivatives
- * are smooth. Otherwise the grid will over-compensate with finite difference
- * cells.
+ * In harmonic coordinates, where the spatial coordinates satisfy
+ * \f$\Box x^i = 0\f$ (vanishing gauge source functions in the generalized
+ * harmonic formulation), the metric potentials are
+ *
+ * \f{align}
+ * e^{\Phi_r} &= \frac{\psi^2}{w \sqrt{1 - 2m/r}} \\
+ * e^{\Phi_\Omega} &= \psi^2
+ * \text{,}
+ * \f}
+ *
+ * where \f$\psi = \sqrt{r / \bar{r}}\f$ with the harmonic radius
+ * \f$\bar{r}\f$, and \f$w = d\ln\bar{r}/d\ln r\f$. Their radial
+ * derivatives are
+ *
+ * \f{align}
+ * \frac{d\Phi_r}{d\bar{r}} &= \frac{1}{w \bar{r}} \left[1 - w
+ *   - \frac{\mathcal{W}}{w} + \frac{4\pi r^2 \rho - m/r}{1 - 2m/r}\right] \\
+ * \frac{d\Phi_\Omega}{d\bar{r}} &= \frac{1 - w}{w \bar{r}}
+ * \text{,}
+ * \f}
+ *
+ * with the total energy density \f$\rho\f$, the pressure \f$p\f$, and
+ * \f$r\,dw/dr = \mathcal{W} = \left[2 - (1 + 4\pi r^2 (p - \rho)) w\right]
+ * / (1 - 2m/r) - w^2\f$. Outside the star, \f$\bar{r}(r)\f$ is given by
+ * `RelativisticEuler::Solutions::TovSolution::harmonic_radius_in_exterior()`,
+ * which is inverted numerically to obtain the areal radius. Note that the
+ * exterior is generally _not_ the Schwarzschild metric in the standard
+ * harmonic coordinates \f$\bar{r} = r - M\f$ (see
+ * `RelativisticEuler::Solutions::TovSolution`).
+ *
+ * \warning Isotropic or harmonic coordinates should be used because the metric
+ * derivatives are smooth. Otherwise the grid will over-compensate with finite
+ * difference cells.
  */
 
 class TovStar : public virtual evolution::initial_data::InitialData,
@@ -336,11 +377,11 @@ class TovStar : public virtual evolution::initial_data::InitialData,
     static type lower_bound() { return 0.; }
   };
 
-  /// Areal (Schwarzschild) or isotropic coordinates
+  /// Areal (Schwarzschild), isotropic, or harmonic coordinates
   struct Coordinates {
     using type = RelativisticEuler::Solutions::TovCoordinates;
     static constexpr Options::String help = {
-        "Areal ('Schwarzschild') or 'Isotropic' coordinates."};
+        "Areal ('Schwarzschild'), 'Isotropic', or 'Harmonic' coordinates."};
   };
 
   static constexpr size_t volume_dim = 3_st;
@@ -506,6 +547,7 @@ class TovStar : public virtual evolution::initial_data::InitialData,
           tov_detail::Tags::LogSpecificEnthalpy<DataType>,
           tov_detail::Tags::ConformalFactor<DataType>,
           tov_detail::Tags::DrConformalFactor<DataType>,
+          tov_detail::Tags::DlogHarmonicRadiusDlogArealRadius<DataType>,
           tov_detail::Tags::ArealRadius<DataType>,
           tov_detail::Tags::DrArealRadius<DataType>,
           tov_detail::Tags::DrPressure<DataType>,

@@ -68,13 +68,18 @@ namespace tov_detail {
 
 template <typename DataType, StarRegion Region>
 void TovVariables<DataType, Region>::operator()(
-    [[maybe_unused]] const gsl::not_null<Scalar<DataType>*> mass_over_radius,
-    const gsl::not_null<Cache*> /*cache*/,
+    const gsl::not_null<Scalar<DataType>*> mass_over_radius,
+    [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::MassOverRadius<DataType> /*meta*/) const {
   if constexpr (Region == StarRegion::Exterior) {
-    ERROR(
-        "The mass-over-radius quantity should not be needed in the exterior of "
-        "the star.");
+    if (radial_solution.coordinate_system() ==
+        RelativisticEuler::Solutions::TovCoordinates::Schwarzschild) {
+      get(*mass_over_radius) = radial_solution.total_mass() / radius;
+    } else {
+      const auto& areal_radius =
+          get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+      get(*mass_over_radius) = radial_solution.total_mass() / areal_radius;
+    }
   } else {
     get(*mass_over_radius) = radial_solution.mass_over_radius(radius);
   }
@@ -112,19 +117,30 @@ void TovVariables<DataType, Region>::operator()(
 template <typename DataType, StarRegion Region>
 void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Scalar<DataType>*> conformal_factor,
-    const gsl::not_null<Cache*> /*cache*/,
+    [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::ConformalFactor<DataType> /*meta*/) const {
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    if constexpr (Region == StarRegion::Exterior) {
-      get(*conformal_factor) = 1. + 0.5 * radial_solution.total_mass() / radius;
-    } else {
-      get(*conformal_factor) = radial_solution.conformal_factor(radius);
-    }
-  } else {
-    ERROR(
-        "The conformal factor should not be needed in Schwarzschild "
-        "coordinates.");
+  switch (radial_solution.coordinate_system()) {
+    case RelativisticEuler::Solutions::TovCoordinates::Isotropic:
+      if constexpr (Region == StarRegion::Exterior) {
+        get(*conformal_factor) =
+            1. + 0.5 * radial_solution.total_mass() / radius;
+      } else {
+        get(*conformal_factor) = radial_solution.conformal_factor(radius);
+      }
+      break;
+    case RelativisticEuler::Solutions::TovCoordinates::Harmonic:
+      if constexpr (Region == StarRegion::Exterior) {
+        const auto& areal_radius =
+            get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+        get(*conformal_factor) = sqrt(areal_radius / radius);
+      } else {
+        get(*conformal_factor) = radial_solution.conformal_factor(radius);
+      }
+      break;
+    default:
+      ERROR(
+          "The conformal factor should not be needed in Schwarzschild "
+          "coordinates.");
   }
 }
 
@@ -133,42 +149,96 @@ void TovVariables<DataType, Region>::operator()(
     [[maybe_unused]] const gsl::not_null<Scalar<DataType>*> dr_conformal_factor,
     [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::DrConformalFactor<DataType> /*meta*/) const {
+  if constexpr (Region == StarRegion::Center) {
+    ERROR("The 'DrConformalFactor' should not be needed at the star center.");
+  } else {
+    switch (radial_solution.coordinate_system()) {
+      case RelativisticEuler::Solutions::TovCoordinates::Isotropic:
+        if constexpr (Region == StarRegion::Exterior) {
+          get(*dr_conformal_factor) =
+              -0.5 * radial_solution.total_mass() / square(radius);
+        } else {
+          const auto& conformal_factor =
+              get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+          const auto& mass_over_areal_radius =
+              get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
+          get(*dr_conformal_factor) =
+              0.5 * conformal_factor / radius *
+              (sqrt(1. - 2. * mass_over_areal_radius) - 1.);
+        }
+        break;
+      case RelativisticEuler::Solutions::TovCoordinates::Harmonic: {
+        // psi^2 = r / rbar, so dln(psi)/dln(rbar) = (1 - w) / (2 w)
+        const auto& conformal_factor =
+            get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+        const auto& dlog_harmonic_radius = get(cache->get_var(
+            *this, Tags::DlogHarmonicRadiusDlogArealRadius<DataType>{}));
+        get(*dr_conformal_factor) = 0.5 * conformal_factor *
+                                    (1. - dlog_harmonic_radius) /
+                                    (dlog_harmonic_radius * radius);
+        break;
+      }
+      default:
+        ERROR(
+            "The conformal factor should not be needed in Schwarzschild "
+            "coordinates.");
+    }
+  }
+}
+
+template <typename DataType, StarRegion Region>
+void TovVariables<DataType, Region>::operator()(
+    const gsl::not_null<Scalar<DataType>*>
+        dlog_harmonic_radius_dlog_areal_radius,
+    [[maybe_unused]] const gsl::not_null<Cache*> cache,
+    Tags::DlogHarmonicRadiusDlogArealRadius<DataType> /*meta*/) const {
   if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
+      RelativisticEuler::Solutions::TovCoordinates::Harmonic) {
     if constexpr (Region == StarRegion::Exterior) {
-      get(*dr_conformal_factor) =
-          -0.5 * radial_solution.total_mass() / square(radius);
-    } else if constexpr (Region == StarRegion::Center) {
-      ERROR("The 'DrConformalFactor' should not be needed at the star center.");
+      const auto& areal_radius =
+          get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+      get(*dlog_harmonic_radius_dlog_areal_radius) =
+          areal_radius / radius *
+          radial_solution.dr_harmonic_radius_in_exterior(areal_radius);
     } else {
-      const auto& conformal_factor =
-          get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
-      const auto& mass_over_areal_radius =
-          get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
-      get(*dr_conformal_factor) = 0.5 * conformal_factor / radius *
-                                  (sqrt(1. - 2. * mass_over_areal_radius) - 1.);
+      get(*dlog_harmonic_radius_dlog_areal_radius) =
+          radial_solution.dlog_harmonic_radius_dlog_areal_radius(radius);
     }
   } else {
     ERROR(
-        "The conformal factor should not be needed in Schwarzschild "
-        "coordinates.");
+        "The quantity dln(rbar)/dln(r) should only be needed in harmonic "
+        "coordinates, but the coordinate system is "
+        << radial_solution.coordinate_system());
   }
 }
 
 template <typename DataType, StarRegion Region>
 void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Scalar<DataType>*> areal_radius,
-    const gsl::not_null<Cache*> cache,
+    [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::ArealRadius<DataType> /*meta*/) const {
   if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    const auto& conformal_factor =
-        get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
-    get(*areal_radius) = square(conformal_factor) * radius;
-  } else {
+      RelativisticEuler::Solutions::TovCoordinates::Schwarzschild) {
     ERROR(
         "No need to compute the areal radius in Schwarzschild coordinates, "
         "just use 'radius'.");
+  }
+  if constexpr (Region == StarRegion::Exterior) {
+    // Compute the exterior areal radius in closed form instead of retrieving
+    // the conformal factor from the cache. In harmonic coordinates the
+    // exterior conformal factor depends on the areal radius, so going through
+    // the cache here would form a (statically) recursive call chain.
+    if (radial_solution.coordinate_system() ==
+        RelativisticEuler::Solutions::TovCoordinates::Harmonic) {
+      get(*areal_radius) = radial_solution.areal_radius_in_exterior(radius);
+    } else {
+      get(*areal_radius) =
+          radius * square(1. + 0.5 * radial_solution.total_mass() / radius);
+    }
+  } else {
+    const auto& conformal_factor =
+        get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+    get(*areal_radius) = square(conformal_factor) * radius;
   }
 }
 
@@ -177,28 +247,39 @@ void TovVariables<DataType, Region>::operator()(
     [[maybe_unused]] const gsl::not_null<Scalar<DataType>*> dr_areal_radius,
     [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::DrArealRadius<DataType> /*meta*/) const {
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    if constexpr (Region == StarRegion::Exterior) {
-      const auto& areal_radius =
-          get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
-      get(*dr_areal_radius) =
-          areal_radius / radius *
-          sqrt(1. - 2. * radial_solution.total_mass() / areal_radius);
-    } else if constexpr (Region == StarRegion::Center) {
-      ERROR("The 'DrArealRadius' should not be needed at the star center.");
-    } else {
-      const auto& areal_radius =
-          get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
-      const auto& mass_over_radius =
-          get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
-      get(*dr_areal_radius) =
-          areal_radius / radius * sqrt(1. - 2. * mass_over_radius);
-    }
+  if constexpr (Region == StarRegion::Center) {
+    ERROR("The 'DrArealRadius' should not be needed at the star center.");
   } else {
-    ERROR(
-        "No need to compute the areal radius in Schwarzschild coordinates, "
-        "just use 'radius'.");
+    switch (radial_solution.coordinate_system()) {
+      case RelativisticEuler::Solutions::TovCoordinates::Isotropic: {
+        const auto& areal_radius =
+            get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+        if constexpr (Region == StarRegion::Exterior) {
+          get(*dr_areal_radius) =
+              areal_radius / radius *
+              sqrt(1. - 2. * radial_solution.total_mass() / areal_radius);
+        } else {
+          const auto& mass_over_radius =
+              get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
+          get(*dr_areal_radius) =
+              areal_radius / radius * sqrt(1. - 2. * mass_over_radius);
+        }
+        break;
+      }
+      case RelativisticEuler::Solutions::TovCoordinates::Harmonic: {
+        // dr/drbar = (r / rbar) / w
+        const auto& areal_radius =
+            get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+        const auto& dlog_harmonic_radius = get(cache->get_var(
+            *this, Tags::DlogHarmonicRadiusDlogArealRadius<DataType>{}));
+        get(*dr_areal_radius) = areal_radius / (radius * dlog_harmonic_radius);
+        break;
+      }
+      default:
+        ERROR(
+            "No need to compute the areal radius in Schwarzschild "
+            "coordinates, just use 'radius'.");
+    }
   }
 }
 
@@ -299,9 +380,9 @@ void TovVariables<DataType, Region>::operator()(
   if constexpr (Region == StarRegion::Exterior) {
     const auto& areal_radius =
         radial_solution.coordinate_system() ==
-                RelativisticEuler::Solutions::TovCoordinates::Isotropic
-            ? get(cache->get_var(*this, Tags::ArealRadius<DataType>{}))
-            : radius;
+                RelativisticEuler::Solutions::TovCoordinates::Schwarzschild
+            ? radius
+            : get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
     get(*metric_time_potential) =
         0.5 * log(1. - 2. * radial_solution.total_mass() / areal_radius);
   } else {
@@ -322,14 +403,14 @@ void TovVariables<DataType, Region>::operator()(
   if constexpr (Region == StarRegion::Exterior) {
     const auto& areal_radius =
         radial_solution.coordinate_system() ==
-                RelativisticEuler::Solutions::TovCoordinates::Isotropic
-            ? get(cache->get_var(*this, Tags::ArealRadius<DataType>{}))
-            : radius;
+                RelativisticEuler::Solutions::TovCoordinates::Schwarzschild
+            ? radius
+            : get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
     get(*dr_metric_time_potential) =
         radial_solution.total_mass() / square(areal_radius) /
         (1. - 2. * radial_solution.total_mass() / areal_radius);
-    if (radial_solution.coordinate_system() ==
-        RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
+    if (radial_solution.coordinate_system() !=
+        RelativisticEuler::Solutions::TovCoordinates::Schwarzschild) {
       const auto& dr_areal_radius =
           get(cache->get_var(*this, Tags::DrArealRadius<DataType>{}));
       get(*dr_metric_time_potential) *= dr_areal_radius;
@@ -345,14 +426,14 @@ void TovVariables<DataType, Region>::operator()(
         get(cache->get_var(*this, hydro::Tags::Pressure<DataType>{}));
     const auto& areal_radius =
         radial_solution.coordinate_system() ==
-                RelativisticEuler::Solutions::TovCoordinates::Isotropic
-            ? get(cache->get_var(*this, Tags::ArealRadius<DataType>{}))
-            : radius;
+                RelativisticEuler::Solutions::TovCoordinates::Schwarzschild
+            ? radius
+            : get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
     get(*dr_metric_time_potential) = (mass_over_radius / areal_radius +
                                       4. * M_PI * pressure * areal_radius) /
                                      (1. - 2. * mass_over_radius);
-    if (radial_solution.coordinate_system() ==
-        RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
+    if (radial_solution.coordinate_system() !=
+        RelativisticEuler::Solutions::TovCoordinates::Schwarzschild) {
       const auto& dr_areal_radius =
           get(cache->get_var(*this, Tags::DrArealRadius<DataType>{}));
       get(*dr_metric_time_potential) *= dr_areal_radius;
@@ -366,23 +447,38 @@ void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Cache*> cache,
     Tags::MetricRadialPotential<DataType> /*meta*/) const {
   // Compute lambda in Eq. (1.73) in BaumgarteShapiro
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    const auto& conformal_factor =
-        get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
-    get(*metric_radial_potential) = 2. * log(conformal_factor);
-  } else {
-    // Schwarzschild coords
-    if constexpr (Region == StarRegion::Exterior) {
-      const auto& metric_time_potential =
-          get(cache->get_var(*this, Tags::MetricTimePotential<DataType>{}));
-      get(*metric_radial_potential) = -metric_time_potential;
-    } else {
+  switch (radial_solution.coordinate_system()) {
+    case RelativisticEuler::Solutions::TovCoordinates::Isotropic: {
+      const auto& conformal_factor =
+          get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+      get(*metric_radial_potential) = 2. * log(conformal_factor);
+      break;
+    }
+    case RelativisticEuler::Solutions::TovCoordinates::Harmonic: {
+      // e^lambda = psi^2 / (w sqrt(1 - 2m/r))
+      const auto& conformal_factor =
+          get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+      const auto& dlog_harmonic_radius = get(cache->get_var(
+          *this, Tags::DlogHarmonicRadiusDlogArealRadius<DataType>{}));
       const auto& mass_over_radius =
           get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
-      // Eq. (1.76) in BaumgarteShapiro (equation in book is missing a sqrt)
-      get(*metric_radial_potential) = -0.5 * log(1. - 2. * mass_over_radius);
+      get(*metric_radial_potential) = 2. * log(conformal_factor) -
+                                      log(dlog_harmonic_radius) -
+                                      0.5 * log(1. - 2. * mass_over_radius);
+      break;
     }
+    default:
+      // Schwarzschild coords
+      if constexpr (Region == StarRegion::Exterior) {
+        const auto& metric_time_potential =
+            get(cache->get_var(*this, Tags::MetricTimePotential<DataType>{}));
+        get(*metric_radial_potential) = -metric_time_potential;
+      } else {
+        const auto& mass_over_radius =
+            get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
+        // Eq. (1.76) in BaumgarteShapiro (equation in book is missing a sqrt)
+        get(*metric_radial_potential) = -0.5 * log(1. - 2. * mass_over_radius);
+      }
   }
 }
 
@@ -391,38 +487,68 @@ void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Scalar<DataType>*> dr_metric_radial_potential,
     [[maybe_unused]] const gsl::not_null<Cache*> cache,
     Tags::DrMetricRadialPotential<DataType> /*meta*/) const {
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    const auto& conformal_factor =
-        get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
-    const auto& dr_conformal_factor =
-        get(cache->get_var(*this, Tags::DrConformalFactor<DataType>{}));
-    get(*dr_metric_radial_potential) =
-        2. / conformal_factor * dr_conformal_factor;
-  } else {
-    if constexpr (Region == StarRegion::Exterior) {
-      const auto& dr_metric_time_potential =
-          get(cache->get_var(*this, Tags::DrMetricTimePotential<DataType>{}));
-      get(*dr_metric_radial_potential) = -dr_metric_time_potential;
-    } else if constexpr (Region == StarRegion::Center) {
-      get(*dr_metric_radial_potential) = 0.;
-    } else {
-      const auto& mass_over_radius =
-          get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
-      const auto& specific_enthalpy =
-          get(cache->get_var(*this, hydro::Tags::SpecificEnthalpy<DataType>{}));
-      const auto& rest_mass_density =
-          get(cache->get_var(*this, hydro::Tags::RestMassDensity<DataType>{}));
-      const auto& pressure =
-          get(cache->get_var(*this, hydro::Tags::Pressure<DataType>{}));
-      // Compute dm/dr from the TOV equations, e.g. Eq. (1.77) in
-      // BaumgarteShapiro.
+  switch (radial_solution.coordinate_system()) {
+    case RelativisticEuler::Solutions::TovCoordinates::Isotropic: {
+      const auto& conformal_factor =
+          get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+      const auto& dr_conformal_factor =
+          get(cache->get_var(*this, Tags::DrConformalFactor<DataType>{}));
       get(*dr_metric_radial_potential) =
-          (4. * M_PI * radius *
-               (specific_enthalpy * rest_mass_density - pressure) -
-           mass_over_radius / radius) /
-          (1. - 2. * mass_over_radius);
+          2. / conformal_factor * dr_conformal_factor;
+      break;
     }
+    case RelativisticEuler::Solutions::TovCoordinates::Harmonic:
+      if constexpr (Region == StarRegion::Center) {
+        get(*dr_metric_radial_potential) = 0.;
+      } else {
+        // dlambda/drbar = (r / (w rbar)) dlambda/dr with
+        //   r dlambda/dr = 1 - w - (r dw/dr) / w + r d(m/r)/dr / (1 - 2m/r),
+        // where r dw/dr follows from the harmonic condition (Riccati
+        // equation for w) and r d(m/r)/dr = 4 pi r^2 rho - m/r. The energy
+        // density terms cancel, leaving
+        //   r dlambda/dr = 1 - 2 / ((1 - 2m/r) w)
+        //                  + (1 + 4 pi r^2 p - m/r) / (1 - 2m/r).
+        const auto& dlog_harmonic_radius = get(cache->get_var(
+            *this, Tags::DlogHarmonicRadiusDlogArealRadius<DataType>{}));
+        const auto& mass_over_radius =
+            get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
+        const auto& areal_radius =
+            get(cache->get_var(*this, Tags::ArealRadius<DataType>{}));
+        const auto& pressure =
+            get(cache->get_var(*this, hydro::Tags::Pressure<DataType>{}));
+        const DataType one_minus_two_m_over_r = 1. - 2. * mass_over_radius;
+        get(*dr_metric_radial_potential) =
+            (1. - 2. / (one_minus_two_m_over_r * dlog_harmonic_radius) +
+             (1. + 4. * M_PI * square(areal_radius) * pressure -
+              mass_over_radius) /
+                 one_minus_two_m_over_r) /
+            (dlog_harmonic_radius * radius);
+      }
+      break;
+    default:
+      if constexpr (Region == StarRegion::Exterior) {
+        const auto& dr_metric_time_potential =
+            get(cache->get_var(*this, Tags::DrMetricTimePotential<DataType>{}));
+        get(*dr_metric_radial_potential) = -dr_metric_time_potential;
+      } else if constexpr (Region == StarRegion::Center) {
+        get(*dr_metric_radial_potential) = 0.;
+      } else {
+        const auto& mass_over_radius =
+            get(cache->get_var(*this, Tags::MassOverRadius<DataType>{}));
+        const auto& specific_enthalpy = get(
+            cache->get_var(*this, hydro::Tags::SpecificEnthalpy<DataType>{}));
+        const auto& rest_mass_density = get(
+            cache->get_var(*this, hydro::Tags::RestMassDensity<DataType>{}));
+        const auto& pressure =
+            get(cache->get_var(*this, hydro::Tags::Pressure<DataType>{}));
+        // Compute dm/dr from the TOV equations, e.g. Eq. (1.77) in
+        // BaumgarteShapiro.
+        get(*dr_metric_radial_potential) =
+            (4. * M_PI * radius *
+                 (specific_enthalpy * rest_mass_density - pressure) -
+             mass_over_radius / radius) /
+            (1. - 2. * mass_over_radius);
+      }
   }
 }
 
@@ -431,13 +557,19 @@ void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Scalar<DataType>*> metric_angular_potential,
     const gsl::not_null<Cache*> cache,
     Tags::MetricAngularPotential<DataType> /*meta*/) const {
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    const auto& metric_radial_potential =
-        cache->get_var(*this, Tags::MetricRadialPotential<DataType>{});
-    *metric_angular_potential = metric_radial_potential;
-  } else {
-    get(*metric_angular_potential) = 0.;
+  switch (radial_solution.coordinate_system()) {
+    case RelativisticEuler::Solutions::TovCoordinates::Isotropic:
+      *metric_angular_potential =
+          cache->get_var(*this, Tags::MetricRadialPotential<DataType>{});
+      break;
+    case RelativisticEuler::Solutions::TovCoordinates::Harmonic: {
+      const auto& conformal_factor =
+          get(cache->get_var(*this, Tags::ConformalFactor<DataType>{}));
+      get(*metric_angular_potential) = 2. * log(conformal_factor);
+      break;
+    }
+    default:
+      get(*metric_angular_potential) = 0.;
   }
 }
 
@@ -446,13 +578,23 @@ void TovVariables<DataType, Region>::operator()(
     const gsl::not_null<Scalar<DataType>*> dr_metric_angular_potential,
     const gsl::not_null<Cache*> cache,
     Tags::DrMetricAngularPotential<DataType> /*meta*/) const {
-  if (radial_solution.coordinate_system() ==
-      RelativisticEuler::Solutions::TovCoordinates::Isotropic) {
-    const auto& dr_metric_radial_potential =
-        cache->get_var(*this, Tags::DrMetricRadialPotential<DataType>{});
-    *dr_metric_angular_potential = dr_metric_radial_potential;
-  } else {
-    get(*dr_metric_angular_potential) = 0.;
+  switch (radial_solution.coordinate_system()) {
+    case RelativisticEuler::Solutions::TovCoordinates::Isotropic:
+      *dr_metric_angular_potential =
+          cache->get_var(*this, Tags::DrMetricRadialPotential<DataType>{});
+      break;
+    case RelativisticEuler::Solutions::TovCoordinates::Harmonic:
+      if constexpr (Region == StarRegion::Center) {
+        get(*dr_metric_angular_potential) = 0.;
+      } else {
+        const auto& dlog_harmonic_radius = get(cache->get_var(
+            *this, Tags::DlogHarmonicRadiusDlogArealRadius<DataType>{}));
+        get(*dr_metric_angular_potential) =
+            (1. - dlog_harmonic_radius) / (dlog_harmonic_radius * radius);
+      }
+      break;
+    default:
+      get(*dr_metric_angular_potential) = 0.;
   }
 }
 

@@ -51,6 +51,46 @@ class TestTov(unittest.TestCase):
             len(tov.log_specific_enthalpy_interpolant.y_values()) > 0
         )
 
+    def test_harmonic(self):
+        eos = spectre_eos.RelativisticPolytropicFluid(
+            polytropic_constant=100, polytropic_exponent=2
+        )
+        tov = spectre_re_solutions.Tov(
+            equation_of_state=eos,
+            central_mass_density=1.28e-3,
+            coordinate_system=spectre_re_solutions.TovCoordinates.Harmonic,
+        )
+        outer_radius = tov.outer_radius()
+        self.assertAlmostEqual(outer_radius, 8.164737727360704)
+        self.assertAlmostEqual(
+            tov.harmonic_exterior_constant(), -2.0876684202842486
+        )
+        outer_areal_radius = tov.conformal_factor(outer_radius) ** 2 * (
+            outer_radius
+        )
+        self.assertAlmostEqual(outer_areal_radius, 9.585624017232606)
+        # The exterior solution matches the interior at the surface
+        self.assertAlmostEqual(
+            tov.harmonic_radius_in_exterior(outer_areal_radius), outer_radius
+        )
+        self.assertAlmostEqual(
+            tov.dlog_harmonic_radius_dlog_areal_radius(outer_radius),
+            outer_areal_radius
+            / outer_radius
+            * tov.dr_harmonic_radius_in_exterior(outer_areal_radius),
+        )
+        # Inverse of the exterior solution
+        harmonic_radii = np.array([2.0, 10.0]) * outer_radius
+        npt.assert_allclose(
+            tov.harmonic_radius_in_exterior(
+                tov.areal_radius_in_exterior(harmonic_radii)
+            ),
+            harmonic_radii,
+            rtol=1e-14,
+        )
+        interpolant = tov.dlog_harmonic_radius_dlog_areal_radius_interpolant
+        self.assertTrue(len(interpolant.y_values()) > 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
