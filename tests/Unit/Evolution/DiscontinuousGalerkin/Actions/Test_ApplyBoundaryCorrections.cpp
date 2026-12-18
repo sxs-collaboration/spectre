@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <random>
@@ -68,6 +69,7 @@
 #include "Time/TimeStepId.hpp"
 #include "Time/TimeSteppers/AdamsBashforth.hpp"
 #include "Utilities/Algorithm.hpp"
+#include "Utilities/ErrorHandling/Assert.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/MakeVector.hpp"
 #include "Utilities/ProtocolHelpers.hpp"
@@ -2117,6 +2119,425 @@ void test_auxiliary_boundary_no_filter_jacobians_not_passed_when_not_needed() {
       });
 }
 
+void test_extrapolated_communication() {
+  using inbox_tag =
+      evolution::dg::Tags::BoundaryCorrectionAndGhostCellsInbox<1, false>;
+  const DirectionalId<1> mortar_id(Direction<1>::upper_xi(), ElementId<1>(1));
+  const Mesh<1> volume_mesh{5, Spectral::Basis::Legendre,
+                            Spectral::Quadrature::GaussLobatto};
+  const Slab slab(3.0, 7.0);
+
+  const auto make_time_step_id = [&](const Rational& step_frac,
+                                     const uint64_t substep,
+                                     const Rational& step_size = {}) {
+    TimeStepId step_id(true, 5, slab.start() + slab.duration() * step_frac);
+    while (step_id.substep() != substep) {
+      ASSERT(step_size != Rational{}, "step_size not passed for substep");
+      step_id = step_id.next_substep(slab.duration() * step_size, 0.5);
+    }
+    return step_id;
+  };
+
+  const auto make_boundary_data = [&](const TimeStepId& next_time,
+                                      const double value) {
+    return evolution::dg::BoundaryData<1>{
+        .volume_mesh = volume_mesh,
+        .boundary_correction_mesh = Mesh<0>{},
+        .boundary_correction_data = DataVector{value},
+        .validity_range = next_time,
+        .integration_order = 2,
+    };
+  };
+
+  const auto make_mortar_data = [&](const double value) {
+    return evolution::dg::MortarData<1>{
+        .mortar_data = DataVector{value},
+        .mortar_mesh = Mesh<0>{},
+        .face_mesh = Mesh<0>{},
+    };
+  };
+
+  // Boundary corrections only use the non-geometric data from the
+  // neighbor.  Whether the geometric data is present depends on the
+  // details of the interpolation, and doesn't matter.
+  const auto non_geometric_equal = [](const evolution::dg::MortarData<1>& a,
+                                      const evolution::dg::MortarData<1>& b) {
+    return a.mortar_data == b.mortar_data and a.mortar_mesh == b.mortar_mesh;
+  };
+
+  const TimeStepId initial_time_step_id = make_time_step_id(0, 0);
+
+  const Element<1> element{
+      ElementId<1>(0),
+      DirectionMap<1, Neighbors<1>>{
+          {mortar_id.direction(),
+           {mortar_id.id(), OrientationMap<1>::create_aligned()}}},
+      domain::topologies::hypercube<1>};
+
+  const DirectionalIdMap<1, Mesh<1>> neighbor_mesh{{mortar_id, volume_mesh}};
+  const DirectionalIdMap<1, Mesh<0>> mortar_mesh{{mortar_id, {}}};
+
+  const DirectionalIdMap<1, evolution::dg::MortarInfo<1>> mortar_info{
+      {mortar_id, evolution::dg::MortarInfo<1>{
+                      {.interface_data_policy =
+                           evolution::dg::InterfaceDataPolicy::CopyProject,
+                       .time_stepping_policy = LtsMode::Extrapolated}}}};
+
+  DirectionalIdMap<1, TimeSteppers::BoundaryHistory<
+                          evolution::dg::MortarData<1>,
+                          evolution::dg::MortarData<1>, DataVector>>
+      initial_mortar_data_history{{mortar_id, {}}};
+  initial_mortar_data_history.at(mortar_id).remote().insert_initial(
+      TimeStepId(true, 4, slab.retreat().start()), 2, make_mortar_data(1.0));
+
+  const DirectionalIdMap<1, evolution::dg::MortarDataHolder<1>>
+      initial_mortar_data{{mortar_id, {}}};
+
+  const DirectionalIdMap<1, TimeStepId> initial_mortar_next_temporal_id{
+      {mortar_id, initial_time_step_id}};
+
+  const auto create_initial_box = [&](const auto& time_step_ids) {
+    ASSERT(time_step_ids[0] == initial_time_step_id, "Bad times");
+    return db::create<db::AddSimpleTags<
+        domain::Tags::Mesh<1>, domain::Tags::Element<1>,
+        domain::Tags::NeighborMesh<1>, evolution::dg::Tags::MortarInfo<1>,
+        evolution::dg::Tags::MortarMesh<1>,
+        evolution::dg::Tags::MortarNextTemporalId<1>,
+        evolution::dg::Tags::MortarDataHistory<1>,
+        evolution::dg::Tags::MortarData<1>, Tags::TimeStepId,
+        Tags::Next<Tags::TimeStepId>>>(
+        volume_mesh, element, neighbor_mesh, mortar_info, mortar_mesh,
+        initial_mortar_next_temporal_id, initial_mortar_data_history,
+        initial_mortar_data, initial_time_step_id, time_step_ids[1]);
+  };
+
+  const auto advance_time = [](const auto box, const auto& time_step_ids) {
+    db::mutate<Tags::TimeStepId, Tags::Next<Tags::TimeStepId>>(
+        [&](const gsl::not_null<TimeStepId*> id,
+            const gsl::not_null<TimeStepId*> next_id) {
+          *id = *next_id;
+          const auto current_time = alg::find(time_step_ids, *id);
+          ASSERT(current_time != time_step_ids.end(), "Bad time");
+          const auto next_time = std::next(current_time);
+          ASSERT(next_time != time_step_ids.end(), "Bad time");
+          *next_id = *next_time;
+        },
+        box);
+  };
+
+  const auto get_mortar_history = [&mortar_id](const auto& box) {
+    return db::get<evolution::dg::Tags::MortarDataHistory<1>>(box)
+        .at(mortar_id)
+        .remote();
+  };
+
+  const auto get_mortar_data = [&mortar_id](const auto& box) {
+    return db::get<evolution::dg::Tags::MortarData<1>>(box)
+        .at(mortar_id)
+        .neighbor();
+  };
+
+  const auto call_receive_boundary_data = [](const auto box,
+                                             const auto inboxes) {
+    return evolution::dg::receive_boundary_data<
+        false,
+        Metavariables<1, TestHelpers::SystemType::Conservative, false, false>,
+        false, false>(box, inboxes);
+  };
+
+  // Aligned stepping
+  {
+    const std::array time_step_ids{
+        make_time_step_id(0, 0), make_time_step_id(0, 1, {1, 2}),
+        make_time_step_id(0, 2, {1, 2}), make_time_step_id({1, 2}, 0),
+        make_time_step_id({1, 2}, 1, {1, 2})};
+
+    auto box = create_initial_box(time_step_ids);
+    tuples::TaggedTuple<inbox_tag> inboxes{};
+    auto& inbox = tuples::get<inbox_tag>(inboxes);
+
+    // previous step from initialization
+    CHECK(get_mortar_history(box).size() == 1);
+
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, time_step_ids[1],
+        {mortar_id, make_boundary_data(time_step_ids[2], 20.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, time_step_ids[2],
+        {mortar_id, make_boundary_data(time_step_ids[3], 30.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, time_step_ids[3],
+        {mortar_id, make_boundary_data(time_step_ids[4], 40.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, time_step_ids[0],
+        {mortar_id, make_boundary_data(time_step_ids[1], 10.0)});
+    // Initial time
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(10.0)));
+
+    // Substep 1
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(20.0)));
+
+    // Substep 2
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(30.0)));
+
+    // Final time
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 3);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(40.0)));
+  }
+
+  // Local small steps
+  {
+    const std::array time_step_ids{make_time_step_id(0, 0),
+                                   make_time_step_id(0, 1, {1, 4}),
+                                   make_time_step_id(0, 2, {1, 4}),
+                                   make_time_step_id({1, 4}, 0),
+                                   make_time_step_id({1, 4}, 1, {1, 8}),
+                                   make_time_step_id({3, 8}, 0),
+                                   make_time_step_id({3, 8}, 1, {1, 8}),
+                                   make_time_step_id({1, 2}, 0),
+                                   make_time_step_id({1, 2}, 1, {1, 2})};
+    const std::array remote_time_step_ids{
+        make_time_step_id(0, 0), make_time_step_id(0, 1, {1, 2}),
+        make_time_step_id(0, 2, {1, 2}), make_time_step_id({1, 2}, 0),
+        make_time_step_id({1, 2}, 1, {1, 2})};
+
+    auto box = create_initial_box(time_step_ids);
+    tuples::TaggedTuple<inbox_tag> inboxes{};
+    auto& inbox = tuples::get<inbox_tag>(inboxes);
+
+    // previous step from initialization
+    CHECK(get_mortar_history(box).size() == 1);
+
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    // Unaligned substep data should be unused
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[1],
+        {mortar_id, make_boundary_data(remote_time_step_ids[2], -10000.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[2],
+        {mortar_id, make_boundary_data(remote_time_step_ids[3], -10000.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[0],
+        {mortar_id, make_boundary_data(remote_time_step_ids[1], 2.0)});
+    // Initial time
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.0)));
+
+    // First substep 1/8, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.125)));
+
+    // Second substep of first step 1/8, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.125)));
+
+    // Second step 1/4, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.25)));
+
+    // Substep of second step 5/16, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.3125)));
+
+    // Third step 3/8, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.375)));
+
+    // Substep of third step 7/16, extrapolated from (-1, 1), (0, 2)
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.4375)));
+
+    // Aligned step 1/2
+    advance_time(make_not_null(&box), time_step_ids);
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[3],
+        {mortar_id, make_boundary_data(remote_time_step_ids[4], 7.0)});
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 3);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(7.0)));
+  }
+
+  // Local large steps
+  {
+    const std::array time_step_ids{
+        make_time_step_id(0, 0), make_time_step_id(0, 1, {1, 2}),
+        make_time_step_id(0, 2, {1, 2}), make_time_step_id({1, 2}, 0),
+        make_time_step_id({1, 2}, 1, {1, 2})};
+    // The step-choosing code won't allow jumping from 1/8 to 3/8, but
+    // it makes a better test here since we've put the local substep
+    // at 1/4 so we actually have nontrivial interpolation.
+    const std::array remote_time_step_ids{make_time_step_id(0, 0),
+                                          make_time_step_id(0, 1, {1, 8}),
+                                          make_time_step_id(0, 2, {1, 8}),
+                                          make_time_step_id({1, 8}, 0),
+                                          make_time_step_id({1, 8}, 1, {1, 4}),
+                                          make_time_step_id({3, 8}, 0),
+                                          make_time_step_id({3, 8}, 1, {1, 8}),
+                                          make_time_step_id({1, 2}, 0),
+                                          make_time_step_id({1, 2}, 1, {1, 2})};
+
+    auto box = create_initial_box(time_step_ids);
+    tuples::TaggedTuple<inbox_tag> inboxes{};
+    auto& inbox = tuples::get<inbox_tag>(inboxes);
+
+    // previous step from initialization
+    CHECK(get_mortar_history(box).size() == 1);
+
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 1);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[0],
+        {mortar_id, make_boundary_data(remote_time_step_ids[1], 2.0)});
+    // Initial time
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(2.0)));
+
+    advance_time(make_not_null(&box), time_step_ids);
+
+    // Unaligned substep data should be unused
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[1],
+        {mortar_id, make_boundary_data(remote_time_step_ids[2], -10000.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+
+    // Unaligned substep data should be unused
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[2],
+        {mortar_id, make_boundary_data(remote_time_step_ids[3], -10000.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+
+    // Unaligned substep data should be unused
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[4],
+        {mortar_id, make_boundary_data(remote_time_step_ids[5], -10000.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 2);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[3],
+        {mortar_id, make_boundary_data(remote_time_step_ids[4], 10.0)});
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 3);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[5],
+        {mortar_id, make_boundary_data(remote_time_step_ids[6], 12.0)});
+    // Substep at 1/4, interpolated from (1/8, 10), (3/8, 12)
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(11.0)));
+    CHECK(get_mortar_history(box).size() == 4);
+
+    advance_time(make_not_null(&box), time_step_ids);
+
+    // Second substep at 1/4, interpolated from (1/8, 10), (3/8, 12)
+    //
+    // There is enough data to process this, but we can't advance to
+    // an aligned step without processing everything before it because
+    // it would confuse AMR.
+    CHECK(not call_receive_boundary_data(make_not_null(&box),
+                                         make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 4);
+
+    // Unaligned substep data should be unused, but we can now advance
+    // because we can discard the message.
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[6],
+        {mortar_id, make_boundary_data(remote_time_step_ids[7], -10000.0)});
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(11.0)));
+    CHECK(get_mortar_history(box).size() == 4);
+
+    advance_time(make_not_null(&box), time_step_ids);
+
+    inbox_tag::insert_into_inbox(
+        &inbox, remote_time_step_ids[7],
+        {mortar_id, make_boundary_data(remote_time_step_ids[8], 9.0)});
+    // Aligned step at 1/4
+    CHECK(call_receive_boundary_data(make_not_null(&box),
+                                     make_not_null(&inboxes)));
+    CHECK(get_mortar_history(box).size() == 5);
+    CHECK(non_geometric_equal(get_mortar_data(box), make_mortar_data(9.0)));
+  }
+}
+
 SPECTRE_TEST_CASE("Unit.Evolution.DG.ApplyBoundaryCorrections",
                   "[Unit][Evolution][Actions]") {
   PUPable_reg(TimeSteppers::AdamsBashforth);
@@ -2152,5 +2573,7 @@ SPECTRE_TEST_CASE("Unit.Evolution.DG.ApplyBoundaryCorrections",
   test_deterministic_mortar_interpolation</*IsAuxiliary=*/true>();
   test_auxiliary_boundary_no_filter_jacobians_passed_when_needed();
   test_auxiliary_boundary_no_filter_jacobians_not_passed_when_not_needed();
+
+  test_extrapolated_communication();
 }
 }  // namespace

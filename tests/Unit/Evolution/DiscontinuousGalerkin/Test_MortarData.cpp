@@ -267,6 +267,36 @@ void test_p_project() {
       DataVector{final_face_mesh.number_of_grid_points(), 3.0}};
   const Scalar<DataVector> final_volume_det_inv_jacobian{
       DataVector{final_volume_mesh.number_of_grid_points(), 4.0}};
+
+  MortarData<Dim> empty{};
+  CHECK(not p_project_geometric_data(make_not_null(&empty), final_face_mesh,
+                                     final_volume_mesh));
+  CHECK(empty == MortarData<Dim>{});
+  CHECK(not p_project_mortar_data(make_not_null(&empty), final_mortar_mesh));
+  CHECK(empty == MortarData<Dim>{});
+  MortarData<Dim> only_mesh_data{std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::optional(initial_mortar_mesh),
+                                 std::optional(initial_face_mesh),
+                                 std::optional(initial_volume_mesh)};
+  CHECK(p_project_geometric_data(make_not_null(&only_mesh_data),
+                                 final_face_mesh, final_volume_mesh));
+  check_mortar_data(
+      only_mesh_data,
+      MortarData<Dim>{std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                      std::optional(initial_mortar_mesh),
+                      std::optional(final_face_mesh),
+                      std::optional(final_volume_mesh)});
+  CHECK(p_project_mortar_data(make_not_null(&only_mesh_data),
+                              final_mortar_mesh) == (Dim > 1));
+  check_mortar_data(
+      only_mesh_data,
+      MortarData<Dim>{std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                      std::optional(final_mortar_mesh),
+                      std::optional(final_face_mesh),
+                      std::optional(final_volume_mesh)});
   MortarData<Dim> only_mortar_data{std::optional(initial_mortar_data),
                                    std::nullopt,
                                    std::nullopt,
