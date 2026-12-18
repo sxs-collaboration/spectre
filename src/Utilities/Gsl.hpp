@@ -819,7 +819,17 @@ template <class ElementType, std::ptrdiff_t FirstExtent,
           std::ptrdiff_t SecondExtent>
 constexpr bool operator==(span<ElementType, FirstExtent> l,
                           span<ElementType, SecondExtent> r) {
-  return std::equal(l.begin(), l.end(), r.begin(), r.end());
+  // Loops instead of standard library algorithms, which aren't supported in
+  // device code, because spans are device-capable (see `tt::is_device_capable`)
+  if (l.size() != r.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < l.size(); ++i) {
+    if (not(l[i] == r[i])) {
+      return false;
+    }
+  }
+  return true;
 }
 
 template <class ElementType, std::ptrdiff_t Extent>
@@ -831,7 +841,17 @@ constexpr bool operator!=(span<ElementType, Extent> l,
 template <class ElementType, std::ptrdiff_t Extent>
 constexpr bool operator<(span<ElementType, Extent> l,
                          span<ElementType, Extent> r) {
-  return std::lexicographical_compare(l.begin(), l.end(), r.begin(), r.end());
+  // Lexicographical comparison, see `operator==` for why it is a loop
+  const size_t common_size = l.size() < r.size() ? l.size() : r.size();
+  for (size_t i = 0; i < common_size; ++i) {
+    if (l[i] < r[i]) {
+      return true;
+    }
+    if (r[i] < l[i]) {
+      return false;
+    }
+  }
+  return l.size() < r.size();
 }
 
 template <class ElementType, std::ptrdiff_t Extent>
