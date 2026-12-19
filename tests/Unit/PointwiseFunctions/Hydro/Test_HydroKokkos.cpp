@@ -71,7 +71,7 @@ void test_transport_velocity(const gsl::not_null<std::mt19937*> generator) {
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.Kokkos",
-                  "[Unit][PointwiseFunctions]") {
+                  "[Unit][PointwiseFunctions][Kokkos]") {
   MAKE_GENERATOR(generator);
   test_comoving_magnetic_field(make_not_null(&generator));
   test_transport_velocity(make_not_null(&generator));

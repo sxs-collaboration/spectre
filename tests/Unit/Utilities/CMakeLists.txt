@@ -58,6 +58,7 @@ set(LIBRARY_SOURCES
 if(SPECTRE_KOKKOS)
   list(APPEND LIBRARY_SOURCES
     Test_ExpectedKokkos.cpp
+    Test_MakeWithValueKokkos.cpp
     )
 endif()
 

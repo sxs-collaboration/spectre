@@ -43,8 +43,7 @@ void test_trace(const DataType& used_for_size) {
 }
 }  // namespace
 
-SPECTRE_TEST_CASE("Unit.Tensor.EagerMath.Trace",
-                  "[DataStructures][Unit][Kokkos]") {
+SPECTRE_TEST_CASE("Unit.Tensor.EagerMath.Trace", "[DataStructures][Unit]") {
   const pypp::SetupLocalPythonEnvironment local_python_env(
       "DataStructures/Tensor/EagerMath/");
 

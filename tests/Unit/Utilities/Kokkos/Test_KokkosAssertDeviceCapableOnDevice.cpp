@@ -31,7 +31,7 @@ extern "C" [[noreturn]] void exit_on_device_capable_abort(
 
 // [[OutputRegex, 'tt::are_device_capable_v<T>' violated]]
 SPECTRE_TEST_CASE("Unit.Utilities.Kokkos.AssertDeviceCapableOnDevice",
-                  "[Utilities][Unit]") {
+                  "[Utilities][Unit][Kokkos]") {
   OUTPUT_TEST();
   // `std::_Exit` doesn't flush output, so don't buffer it
   REQUIRE(std::setvbuf(stdout, nullptr, _IONBF, 0) == 0);
