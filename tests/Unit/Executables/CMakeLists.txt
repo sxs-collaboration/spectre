@@ -18,8 +18,18 @@ add_test(
    && rm ${_COMPOSE_OUTPUT}"
   )
 set_standalone_test_properties("Unit.Executables.ConvertComposeTable")
+
+add_test(
+  NAME "Unit.Executables.CheckComposeSoundSpeed"
+  COMMAND ${Python_EXECUTABLE}
+    ${CMAKE_CURRENT_SOURCE_DIR}/CheckComposeSoundSpeed.py
+    $<TARGET_FILE:ConvertComposeTable>
+  )
+set_standalone_test_properties("Unit.Executables.CheckComposeSoundSpeed")
+
 set_tests_properties(
     "Unit.Executables.ConvertComposeTable"
+    "Unit.Executables.CheckComposeSoundSpeed"
     PROPERTIES
     LABELS "standalone;unit")
 add_dependencies(

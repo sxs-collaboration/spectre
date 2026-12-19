@@ -155,7 +155,6 @@ void ComposeTable::parse_eos_table() {
     data_[quantity_name] = DataVector{table_size_};
   }
 
-  std::string line_buffer{};
   const std::string filename{directory_to_read_from_ + "/eos.table"};
   if (not file_system::check_if_file_exists(filename)) {
     ERROR("File '" << filename << "' does not exist.");
@@ -163,11 +162,17 @@ void ComposeTable::parse_eos_table() {
   std::ifstream table_file(filename);
 
   for (size_t i = 0; i < table_size_; ++i) {
-    // Read in number density, temperature, and electron fraction
+    // Read in temperature, number density, and electron fraction.
     double dummy = std::numeric_limits<double>::signaling_NaN();
-    table_file >> dummy >> dummy >> dummy;
+    if (not(table_file >> dummy >> dummy >> dummy)) {
+      ERROR_NO_TRACE("Could not read coordinates at row " << i + 1 << " of "
+                                                          << filename);
+    }
     for (const auto& quantity_name : available_quantities()) {
-      table_file >> data_[quantity_name][i];
+      if (not(table_file >> data_[quantity_name][i])) {
+        ERROR_NO_TRACE("Could not read " << quantity_name << " at row " << i + 1
+                                         << " of " << filename);
+      }
     }
   }
 }
