@@ -11,6 +11,7 @@
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/ComponentPlaceholder.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank2.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/EvaluateRank4.hpp"
@@ -839,6 +840,29 @@ void test_evaluate_time_index(const DataType& used_for_size) {
   test_rhs_and_lhs_rank_2<DataType>();
   test_rhs_and_lhs_rank_4(make_not_null(&generator), used_for_size);
 }
+
+// Checks the evaluation of expressions of doubles, which uses compile-time
+// multi-indices, against the runtime evaluation
+template <typename Generator>
+void test_compile_time_evaluate(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_evaluate;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R = make_compile_time_test_tensor<Scalar<double>>(generator);
+  const auto S_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto T_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+  const auto L_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto L_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+
+  check_compile_time_evaluate<ti::t, ti::a>(L_ab, T_ab(ti::t, ti::a));
+  check_compile_time_evaluate<ti::t, ti::i>(
+      L_aa, T_ab(ti::t, ti::i) + S_aa(ti::i, ti::t));
+  check_compile_time_evaluate<ti::t, ti::t>(L_aa,
+                                            2.0 * S_aa(ti::t, ti::t) + R());
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.EvaluateTimeIndex",
@@ -846,4 +870,6 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.EvaluateTimeIndex",
   test_evaluate_time_index(std::numeric_limits<double>::signaling_NaN());
   test_evaluate_time_index(
       DataVector(3, std::numeric_limits<double>::signaling_NaN()));
+  MAKE_GENERATOR(generator);
+  test_compile_time_evaluate(make_not_null(&generator));
 }

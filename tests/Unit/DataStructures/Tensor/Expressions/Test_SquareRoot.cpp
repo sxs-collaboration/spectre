@@ -16,6 +16,7 @@
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/MakeWithValue.hpp"
 
@@ -105,6 +106,22 @@ void test_sqrt(const gsl::not_null<Generator*> generator,
   const Scalar<DataType> sqrt_T_time = tenex::evaluate(sqrt(T(ti::t, ti::t)));
   CHECK(sqrt_T_time.get() == sqrt(T.get(0, 0)));
 }
+
+// Checks the compile-time multi-index access of the expressions against the
+// runtime one
+template <typename Generator>
+void test_compile_time_get(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_get;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R = make_compile_time_test_tensor<Scalar<double>>(generator);
+  const auto S_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto T_AA =
+      make_compile_time_test_tensor<tnsr::AA<double, 3>>(generator);
+
+  check_compile_time_get(sqrt(R()));
+  check_compile_time_get(sqrt(S_aa(ti::a, ti::b) * T_AA(ti::A, ti::B)));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.SquareRoot",
@@ -121,4 +138,5 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.SquareRoot",
             DataVector(5, std::numeric_limits<double>::signaling_NaN()));
   test_sqrt(make_not_null(&generator),
             ComplexDataVector(5, std::numeric_limits<double>::signaling_NaN()));
+  test_compile_time_get(make_not_null(&generator));
 }

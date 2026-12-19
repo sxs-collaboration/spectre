@@ -16,6 +16,7 @@
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Helpers/DataStructures/Tensor/Expressions/ComponentPlaceholder.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/MakeWithValue.hpp"
@@ -1371,6 +1372,20 @@ void test_products(const gsl::not_null<Generator*> generator,
   // Test product expressions where time indices are used for spacetime indices
   test_time_index(generator, used_for_size);
 }
+
+// Checks the compile-time multi-index access of the expressions against the
+// runtime one
+template <typename Generator>
+void test_compile_time_get(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_get;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R_A = make_compile_time_test_tensor<tnsr::A<double, 3>>(generator);
+  const auto S_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+
+  check_compile_time_get(S_ab(ti::a, ti::b) * R_A(ti::C));
+  check_compile_time_get(2.0 * S_ab(ti::a, ti::b));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Product",
@@ -1389,4 +1404,5 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Product",
   test_products(
       make_not_null(&generator),
       ComplexDataVector(5, std::numeric_limits<double>::signaling_NaN()));
+  test_compile_time_get(make_not_null(&generator));
 }
