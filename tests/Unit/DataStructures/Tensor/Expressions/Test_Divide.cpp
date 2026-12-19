@@ -14,6 +14,7 @@
 #include "DataStructures/Tensor/Tensor.hpp"
 #include "Framework/TestHelpers.hpp"
 #include "Helpers/DataStructures/MakeWithRandomValues.hpp"
+#include "Helpers/DataStructures/Tensor/Expressions/CompileTimeEvaluation.hpp"
 #include "Utilities/ConstantExpressions.hpp"
 #include "Utilities/Gsl.hpp"
 #include "Utilities/MakeWithValue.hpp"
@@ -309,6 +310,24 @@ void test_divide(const gsl::not_null<Generator*> generator,
   test_divide_spatial_spacetime_index(generator, used_for_size);
   test_divide_time_index(generator, used_for_size);
 }
+
+// Checks the compile-time multi-index access of the expressions against the
+// runtime one
+template <typename Generator>
+void test_compile_time_get(const gsl::not_null<Generator*> generator) {
+  using TestHelpers::tenex::check_compile_time_get;
+  using TestHelpers::tenex::make_compile_time_test_tensor;
+  const auto R = make_compile_time_test_tensor<Scalar<double>>(generator);
+  const auto S_aa =
+      make_compile_time_test_tensor<tnsr::aa<double, 3>>(generator);
+  const auto T_ab =
+      make_compile_time_test_tensor<tnsr::ab<double, 3>>(generator);
+
+  check_compile_time_get(T_ab(ti::a, ti::b) / R());
+  check_compile_time_get(1.5 / R());
+  // A divisor with concrete time indices
+  check_compile_time_get(T_ab(ti::a, ti::b) / S_aa(ti::t, ti::t));
+}
 }  // namespace
 
 SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Divide",
@@ -327,4 +346,5 @@ SPECTRE_TEST_CASE("Unit.DataStructures.Tensor.Expression.Divide",
   test_divide(
       make_not_null(&generator),
       ComplexDataVector(5, std::numeric_limits<double>::signaling_NaN()));
+  test_compile_time_get(make_not_null(&generator));
 }
