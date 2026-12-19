@@ -264,7 +264,7 @@ DomainCreator:
       SkewMap: None
     {% endif %}
       ShapeMapA:
-        LMax: &ShapeLMax 10
+        LMax: &ShapeLMax 20
         CoefficientTruncationLimit: 1e-16
       {% if SpecDataDirectory is defined %}
         InitialValues: Spherical
@@ -657,15 +657,15 @@ Interpolator:
   Verbosity: Silent
 
 BbhCompletionCriteria:
-  MinCommonHorizonSuccessesBeforeChecks: 8
+  MinCommonHorizonSuccessesBeforeChecks: 12
   MaxCommonHorizonSuccesses: 100
   GaugeConstraintLinfThreshold: 1.0
   ThreeIndexConstraintLinfThreshold: 1.0
-  CommonHorizonLMaxThreshold: 8
+  CommonHorizonLMaxThreshold: *ShapeLMax
   ConstraintCheckVerbose: false
 
 ApparentHorizons:
-  LMax: 33
+  LMax: *ShapeLMax
   ObservationAhA: &AhA
     Criteria:
       - Residual:
@@ -729,7 +729,7 @@ ApparentHorizons:
   ObservationAhC:
     Criteria:
     InitialGuess:
-      InitialL: 33
+      InitialL: *ShapeLMax
       InitialShape:
         Sphere:
           Radius: 10.0
@@ -760,12 +760,12 @@ InterpolationTargets:
     Center: [0, 0, 0]
     AngularOrdering: Cce
   ObservationExcisionBoundaryA: &ExBdryA
-    LMax: *ObsLMax
+    LMax: *ShapeLMax
     Center: [*XCoordA, *YOffset, *ZOffset]
     Radius: *ExcisionRadiusA
     AngularOrdering: "Strahlkorper"
   ObservationExcisionBoundaryB: &ExBdryB
-    LMax: *ObsLMax
+    LMax: *ShapeLMax
     Center: [*XCoordB, *YOffset, *ZOffset]
     Radius: *ExcisionRadiusB
     AngularOrdering: "Strahlkorper"
