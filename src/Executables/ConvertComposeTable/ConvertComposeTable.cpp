@@ -16,6 +16,7 @@
 #include "Parallel/Printf/Printf.hpp"
 #include "Utilities/ErrorHandling/Assert.hpp"
 #include "Utilities/ErrorHandling/Error.hpp"
+#include "Utilities/ErrorHandling/Exceptions.hpp"
 
 // Charm looks for this function but since we build without a main function or
 // main module we just have it be empty
@@ -48,10 +49,53 @@ std::vector<double> make_grid_1d(const std::array<double, 2>& bounds,
   return grid;
 }
 
-void convert_file(const std::string& compose_directory,
+bool check_sound_speed(const io::ComposeTable& table) {
+  if (not table.data().contains("sound speed squared")) {
+    Parallel::printf("CompOSE table is missing sound speed squared (Q12).\n");
+    return false;
+  }
+  const auto& cs2 = table.data("sound speed squared");
+  if (cs2.size() == 0) {
+    Parallel::printf("No sound speed squared values to check.\n");
+    return false;
+  }
+  size_t negative = 0;
+  size_t superluminal = 0;
+  size_t nonfinite = 0;
+  size_t first = cs2.size();
+  for (size_t i = 0; i < cs2.size(); ++i) {
+    if (not std::isfinite(cs2[i])) {
+      ++nonfinite;
+    } else if (cs2[i] < 0.0) {
+      ++negative;
+    } else if (cs2[i] > 1.0) {
+      ++superluminal;
+    } else {
+      continue;
+    }
+    first = std::min(first, i);
+  }
+  Parallel::printf(
+      "Checked %zu sound speed squared values (Q12): "
+      "%zu negative, %zu superluminal, %zu non-finite.\n",
+      cs2.size(), negative, superluminal, nonfinite);
+  if (first == cs2.size()) {
+    return true;
+  }
+  // CompOSE varies electron fraction fastest, then density, then temperature.
+  const size_t n_ye = table.electron_fraction_number_of_points();
+  const size_t n_b = table.number_density_number_of_points();
+  Parallel::printf(
+      "First invalid Q12 at eos.table row %zu "
+      "(iT=%zu, in_b=%zu, iYe=%zu): %.17g. Expected [0, 1].\n",
+      first + 1, first / n_ye / n_b, first / n_ye % n_b, first % n_ye,
+      cs2[first]);
+  return false;
+}
+
+void convert_file(const io::ComposeTable& compose_table,
                   const std::string& spectre_eos_filename,
                   const std::string& spectre_eos_subfile) {
-  const io::ComposeTable compose_table(compose_directory);
   h5::H5File<h5::AccessType::ReadWrite> spectre_file(spectre_eos_filename,
                                                      true);
   auto& spectre_eos = spectre_file.insert<h5::EosTable>(
@@ -267,6 +311,10 @@ int main(int argc, char** argv) {
     // clang-format off
     command_line_options.add_options()
         ("help,h", "Describe program options.\n")
+        ("check-sound-speed",
+         "Require finite sound speed squared (Q12) in [0, 1] at every "
+         "table point before conversion. Omit both --output and "
+         "--eos-subfile to check without writing. Grid indices are zero-based.")
         ("compose-directory", bpo::value<std::string>(),
          "The directory in which the CompOSE eos.quantities, eos.parameters, "
          "and eos.table files are.")
@@ -286,19 +334,31 @@ int main(int argc, char** argv) {
     bpo::store(command_line_parser.run(), parsed_command_line_options);
     bpo::notify(parsed_command_line_options);
 
-    if (parsed_command_line_options.count("help") != 0 or
-        parsed_command_line_options.count("compose-directory") == 0 or
-        parsed_command_line_options.count("output") == 0 or
-        parsed_command_line_options.count("eos-subfile") == 0) {
+    const bool check =
+        parsed_command_line_options.contains("check-sound-speed");
+    const bool output = parsed_command_line_options.contains("output");
+    const bool subfile = parsed_command_line_options.contains("eos-subfile");
+    if (parsed_command_line_options.contains("help") or
+        not parsed_command_line_options.contains("compose-directory") or
+        output != subfile or (not check and not output)) {
       Parallel::printf("%s\n", command_line_options);
       return 1;
     }
-    convert_file(
-        parsed_command_line_options.at("compose-directory").as<std::string>(),
-        parsed_command_line_options.at("output").as<std::string>(),
-        parsed_command_line_options.at("eos-subfile").as<std::string>());
+    const io::ComposeTable table(
+        parsed_command_line_options.at("compose-directory").as<std::string>());
+    if (check and not check_sound_speed(table)) {
+      return 1;
+    }
+    if (output) {
+      convert_file(
+          table, parsed_command_line_options.at("output").as<std::string>(),
+          parsed_command_line_options.at("eos-subfile").as<std::string>());
+    }
   } catch (const bpo::error& e) {
     ERROR(e.what());
+  } catch (const SpectreError& e) {
+    Parallel::printf_error("%s\n", e.what());
+    return 1;
   }
   return 0;
 }
