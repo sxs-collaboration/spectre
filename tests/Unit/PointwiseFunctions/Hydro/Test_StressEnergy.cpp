@@ -209,36 +209,36 @@ SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.StressEnergy",
 SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.MomentumDensityCancellation",
                   "[Unit][Hydro]") {
   struct State {
-    std::array<double, 3> velocity;
-    std::array<double, 3> magnetic_field;
-    double density;
-    bool curved_metric;
+    std::array<double, 3> velocity{};
+    std::array<double, 3> magnetic_field{};
+    double density = 1.;
+    bool curved_metric = false;
     double enthalpy = 1.;
   };
   const double large_field = std::ldexp(1., 30);
   const double nonbinary_field = 1.e9 + 0.1;
   const std::array states{
+      State{.velocity = {0.5, 0.5, 0.5},
+            .magnetic_field = {large_field, large_field, large_field}},
+      State{.velocity = {0.499, 0.499, 0.499},
+            .magnetic_field = {large_field, large_field, large_field}},
+      State{.velocity = {0.499, 0.499, 0.499},
+            .magnetic_field = {large_field, large_field, large_field},
+            .density = 1.e-20},
+      State{.velocity = {0.499, std::nextafter(0.499, 1.), 0.499},
+            .magnetic_field = {nonbinary_field, nonbinary_field,
+                               nonbinary_field}},
       State{
-          {0.5, 0.5, 0.5}, {large_field, large_field, large_field}, 1., false},
-      State{{0.499, 0.499, 0.499},
-            {large_field, large_field, large_field},
-            1.,
-            false},
-      State{{0.499, 0.499, 0.499},
-            {large_field, large_field, large_field},
-            1.e-20,
-            false},
-      State{{0.499, std::nextafter(0.499, 1.), 0.499},
-            {nonbinary_field, nonbinary_field, nonbinary_field},
-            1.,
-            false},
-      State{{0.2, std::nextafter(0.2, 1.), 0.2},
-            {nonbinary_field, nonbinary_field, nonbinary_field},
-            1.,
-            true},
-      State{{0.2, 0.1, -0.3}, {1., 2., -0.5}, 0.73, true, 1.3},
-      State{{0.2, 0., 0.}, {0., 100., 0.}, 1., false},
-      State{{0.2, 0.1, -0.3}, {0., 0., 0.}, 1., true}};
+          .velocity = {0.2, std::nextafter(0.2, 1.), 0.2},
+          .magnetic_field = {nonbinary_field, nonbinary_field, nonbinary_field},
+          .curved_metric = true},
+      State{.velocity = {0.2, 0.1, -0.3},
+            .magnetic_field = {1., 2., -0.5},
+            .density = 0.73,
+            .curved_metric = true,
+            .enthalpy = 1.3},
+      State{.velocity = {0.2, 0., 0.}, .magnetic_field = {0., 100., 0.}},
+      State{.velocity = {0.2, 0.1, -0.3}, .curved_metric = true}};
 
   const DataVector size(states.size());
   auto densities = make_with_value<Scalar<DataVector>>(size, 0.);
@@ -256,15 +256,15 @@ SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.MomentumDensityCancellation",
   using HighPrecision = boost::multiprecision::cpp_bin_float_100;
   for (size_t s = 0; s < states.size(); ++s) {
     CAPTURE(s);
-    const auto& state = states[s];
+    const auto& state = states.at(s);
     const Scalar<double> density{state.density};
     const Scalar<double> enthalpy{state.enthalpy};
     tnsr::I<double, 3> velocity{};
     tnsr::I<double, 3> field{};
     tnsr::ii<double, 3> metric{};
     for (size_t i = 0; i < 3; ++i) {
-      velocity.get(i) = state.velocity[i];
-      field.get(i) = state.magnetic_field[i];
+      velocity.get(i) = state.velocity.at(i);
+      field.get(i) = state.magnetic_field.at(i);
       for (size_t j = i; j < 3; ++j) {
         metric.get(i, j) = i == j ? 1. : 0.;
       }
@@ -301,7 +301,7 @@ SPECTRE_TEST_CASE("Unit.PointwiseFunctions.Hydro.MomentumDensityCancellation",
                                       HighPrecision(get(density)) *
                                           get(enthalpy) * get(w) * get(w) *
                                           velocity.get(i);
-      const double reference_double = static_cast<double>(reference);
+      const auto reference_double = static_cast<double>(reference);
       CHECK(momentum.get(i) == tolerance(reference_double));
       expected.get(i)[s] = reference_double;
       velocities.get(i)[s] = velocity.get(i);
