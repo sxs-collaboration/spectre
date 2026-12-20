@@ -37,7 +37,6 @@ spectre_target_headers(
   MagneticFieldTreatment.hpp
   MassFlux.hpp
   MassWeightedFluidItems.hpp
-  PrimitiveSources.hpp
   QuadraticCurvatureScalars.hpp
   QuadrupoleFormula.hpp
   Ricci.hpp

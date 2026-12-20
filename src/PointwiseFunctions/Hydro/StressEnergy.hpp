@@ -94,6 +94,24 @@ void momentum_density(
     const Scalar<DataType>& comoving_magnetic_field_squared);
 
 /*!
+ * \brief Spatial momentum density evaluated directly from the spatial metric.
+ *
+ * Uses \f$S^i = \rho h W^2 v^i + B_j(v^i B^j - v^j B^i)\f$.
+ * Evaluating the antisymmetric products before contracting with the magnetic
+ * field avoids cancellation of the fluid contribution when the magnetic
+ * field and velocity are nearly parallel. The Lorentz factor must correspond
+ * to the supplied spatial velocity.
+ */
+template <typename DataType>
+void momentum_density_from_metric(gsl::not_null<tnsr::I<DataType, 3>*> result,
+                                  const Scalar<DataType>& rest_mass_density,
+                                  const Scalar<DataType>& specific_enthalpy,
+                                  const tnsr::I<DataType, 3>& spatial_velocity,
+                                  const Scalar<DataType>& lorentz_factor,
+                                  const tnsr::I<DataType, 3>& magnetic_field,
+                                  const tnsr::ii<DataType, 3>& spatial_metric);
+
+/*!
  * \brief The trace of the spatial stress tensor, $S =
  * \gamma^{ij}\gamma_{ia}\gamma_{jb}T^{ab}$
  *
