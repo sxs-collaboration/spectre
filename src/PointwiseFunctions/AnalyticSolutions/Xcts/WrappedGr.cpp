@@ -421,14 +421,11 @@ void WrappedGrVariables<DataType, HasMhd>::operator()(
     const auto& magnetic_field =
         get<hydro::Tags::MagneticField<DataType, Dim, Frame::Inertial>>(
             hydro_solution);
-    const auto& magnetic_field_dot_spatial_velocity = cache->get_var(
-        *this, hydro::Tags::MagneticFieldDotSpatialVelocity<DataType>{});
-    const auto& comoving_magnetic_field_squared = cache->get_var(
-        *this, hydro::Tags::ComovingMagneticFieldSquared<DataType>{});
-    hydro::momentum_density(momentum_density, rest_mass_density,
-                            specific_enthalpy, spatial_velocity, lorentz_factor,
-                            magnetic_field, magnetic_field_dot_spatial_velocity,
-                            comoving_magnetic_field_squared);
+    const auto& spatial_metric =
+        get<gr::Tags::SpatialMetric<DataType, Dim>>(gr_solution);
+    hydro::momentum_density_from_metric(
+        momentum_density, rest_mass_density, specific_enthalpy,
+        spatial_velocity, lorentz_factor, magnetic_field, spatial_metric);
   } else {
     std::fill(momentum_density->begin(), momentum_density->end(), 0.);
   }
