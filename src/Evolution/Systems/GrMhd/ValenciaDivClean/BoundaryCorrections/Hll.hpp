@@ -64,16 +64,89 @@ namespace grmhd::ValenciaDivClean::BoundaryCorrections {
  * positive sign because the outward directed normal of the neighboring element
  * has the opposite sign, i.e. \f$n_i^{\text{ext}}=-n_i^{\text{int}}\f$.
  *
- * The characteristic/signal speeds are given in the documentation for
- * `grmhd::ValenciaDivClean::characteristic_speeds()`. Since the fluid is
- * travelling slower than the speed of light, the speeds we are interested in
- * are
+ * The divergence cleaning field \f$\tilde{\Phi}\f$ and the normal part of the
+ * magnetic field, \f$n_i \tilde{B}^i\f$, form a separate pair. Their normal
+ * fluxes depend only on each other, and their waves travel at the divergence
+ * cleaning speed, which this system sets to the speed of light. With a
+ * magnetic field, their bounds are the light speeds
+ * \f$\pm\alpha - \beta^i n_i\f$, and each of the two groups of variables gets
+ * its own \f$\lambda_\text{min}\f$ and \f$\lambda_\text{max}\f$. The fastest
+ * waves of all other variables are the fast-magnetosonic waves. Their speed in
+ * the fluid frame is greatest for waves moving perpendicular to the magnetic
+ * field. We use this greatest speed, \f$a\f$, for waves in every direction.
+ * That is, in the fluid frame we replace the exact dispersion relation, which
+ * depends on the direction of the wave, by \f$\omega^2 = a^2 k^2\f$. This
+ * approximation is from \cite Gammie2003 (Sec. 3.2, Eq. (28)), and it gives
+ * bounds on the fast-magnetosonic speeds. For a wave front moving along the
+ * face normal \f$n_i\f$ with speed \f$\Lambda\f$ and unit wave number, both as
+ * measured by an Eulerian observer, the frequency and wave number in the fluid
+ * frame are \f$\omega = W\left(\Lambda - v_n\right)\f$ and
+ * \f$k^2 = 1 - \Lambda^2 + W^2\left(\Lambda - v_n\right)^2\f$, so the
+ * dispersion relation is a quadratic equation for \f$\Lambda\f$,
  *
- * \f{align*}{
- *   \lambda^{\pm}&=\pm\alpha-\beta^i n_i,
+ * \f{align*}
+ * \left(1 - v^2 a^2\right)\Lambda^2 - 2 v_n\left(1 - a^2\right)\Lambda +
+ * v_n^2\left(1 - a^2\right) - a^2\left(1 - v^2\right) = 0.
  * \f}
  *
- * which correspond to the divergence cleaning field.
+ * Its two roots give the bounds,
+ *
+ * \f{align*}
+ * \lambda^{\pm} = \alpha\Lambda^{\pm} - \beta_n = \frac{\alpha}{1 - v^2 a^2}
+ *   \left[v_n\left(1 - a^2\right) \pm \sqrt{a^2\left(1 - v^2\right)\left(1 -
+ *   v^2 a^2 - v_n^2\left(1 - a^2\right)\right)}\right] - \beta_n,
+ * \f}
+ *
+ * where
+ *
+ * \f{align*}
+ * a^2 &= c_s^2 + v_A^2 \left(1 - c_s^2\right), \\
+ * v_A^2 &= \frac{b^2}{b^2 + \rho h}, \\
+ * b^2 &= \frac{\gamma_{ij} B^i B^j}{W^2} + \left(\gamma_{ij} B^i v^j\right)^2.
+ * \f}
+ *
+ * Here \f$c_s\f$ is the sound speed, \f$v_A\f$ the Alfvén speed, \f$b^2\f$ the
+ * square of the magnetic field in the fluid frame,
+ * \f$B^i = \tilde{B}^i / \sqrt{\gamma}\f$ the magnetic field measured by an
+ * Eulerian observer, \f$\rho h\f$ the enthalpy density, \f$W\f$ the Lorentz
+ * factor, \f$\alpha\f$ the lapse, \f$\beta_n = \beta^i n_i\f$,
+ * \f$v_n = v^i n_i\f$ and \f$v^2 = \gamma_{ij} v^i v^j\f$.
+ *
+ * Without a magnetic field, \f$a = c_s\f$, and \f$\lambda^\pm\f$ are the
+ * hydro speeds. A side where the magnitude of \f$\tilde{B}^i\f$ never exceeds
+ * `MagneticFieldMagnitudeForHydro` provides the hydro speeds for all
+ * variables, including the divergence cleaning pair. At points where the rest
+ * mass density is at most `LightSpeedDensityCutoff`, a side provides the
+ * light speeds for all variables.
+ *
+ * The same bounds are \f$\lambda_2\f$ and \f$\lambda_8\f$ of
+ * `grmhd::ValenciaDivClean::characteristic_speeds_approximate_mhd()`. They are
+ * not taken from that function, because it takes the specific internal energy,
+ * while the data on the face has the temperature. With a tabulated equation of
+ * state, the function would have to find the temperature again from the energy
+ * with a root find at every point, which is expensive. So we compute them here
+ * from the temperature, in the same way as the hydro speeds, with the inputs
+ * clamped to physical ranges.
+ *
+ * On a face with a magnetic field, the normal part of the field belongs to the
+ * divergence cleaning pair, so the field is split into its normal part, which
+ * uses the light-speed bounds, and its tangential part, which uses the
+ * fast-magnetosonic bounds:
+ *
+ * \f{align*}
+ * G\left(\tilde{B}^i\right) = G_\text{light}\left(m_j \tilde{B}^j\right)
+ *   \frac{m^i}{m_k m^k} + G_\text{fast}\left(\tilde{B}^i - m_j \tilde{B}^j
+ *   \frac{m^i}{m_k m^k}\right).
+ * \f}
+ *
+ * Here \f$G(X)\f$ is the correction \f$G_\text{HLL}\f$ above for a variable
+ * \f$X\f$ and its normal flux, and \f$G_\text{light}\f$ and \f$G_\text{fast}\f$
+ * use the light-speed and the fast-magnetosonic bounds. The covector
+ * \f$m_i = \left(n_i^\text{int} - n_i^\text{ext}\right) / 2\f$ averages the
+ * two sides' unit normals, the exterior one with its sign reversed, and
+ * \f$m^i\f$ averages the two normal vectors in the same way. The two normals
+ * are opposite only up to interpolation, and using their average keeps the
+ * correction antisymmetric when the two sides are exchanged.
  *
  * \note
  * - In the strong form the `dg_boundary_terms` function returns
@@ -83,18 +156,46 @@ namespace grmhd::ValenciaDivClean::BoundaryCorrections {
  *   correction reduces to pure upwinding.
  * - Some references use \f$S\f$ instead of \f$\lambda\f$ for the
  *   signal/characteristic speeds
- * - It may be possible to use the slower speeds for the magnetic field and
- *   fluid part of the system in order to make the flux less dissipative for
- *   those variables.
  */
 class Hll final : public evolution::BoundaryCorrection {
  public:
+  /// @{
+  /// The estimated wave-speed bounds of this side, used by the HLL flux.
+  /// - `LargestOutgoingCharSpeed` and `LargestIngoingCharSpeed` are used for
+  ///   the divergence cleaning pair and, except in the hydro case below, are
+  ///   the light speeds \f$\pm\alpha - \beta^i n_i\f$.
+  /// - `FastOutgoingCharSpeed` and `FastIngoingCharSpeed` are used for all
+  ///   other variables and bound the fast-magnetosonic speeds.
+  ///
+  /// The two pairs are the same in two cases.
+  /// - Atmosphere: at points where the rest mass density is at most
+  ///   `LightSpeedDensityCutoff`, both are the light speeds.
+  /// - Hydro: on a face where the magnitude of \f$\tilde{B}^i\f$ never exceeds
+  ///   `MagneticFieldMagnitudeForHydro`, both are the hydro speeds at all
+  ///   points outside the atmosphere.
   struct LargestOutgoingCharSpeed : db::SimpleTag {
     using type = Scalar<DataVector>;
   };
   struct LargestIngoingCharSpeed : db::SimpleTag {
     using type = Scalar<DataVector>;
   };
+  struct FastOutgoingCharSpeed : db::SimpleTag {
+    using type = Scalar<DataVector>;
+  };
+  struct FastIngoingCharSpeed : db::SimpleTag {
+    using type = Scalar<DataVector>;
+  };
+  /// @}
+  /// @{
+  /// The unit normal covector and vector of this side; `dg_boundary_terms`
+  /// splits the magnetic field along the average of the two sides' normals.
+  struct InterfaceUnitNormal : db::SimpleTag {
+    using type = tnsr::i<DataVector, 3, Frame::Inertial>;
+  };
+  struct InterfaceUnitNormalVector : db::SimpleTag {
+    using type = tnsr::I<DataVector, 3, Frame::Inertial>;
+  };
+  /// @}
 
   struct MagneticFieldMagnitudeForHydro {
     static constexpr Options::String help = {
@@ -141,10 +242,13 @@ class Hll final : public evolution::BoundaryCorrection {
                  ::Tags::NormalDotFlux<Tags::TildeS<Frame::Inertial>>,
                  ::Tags::NormalDotFlux<Tags::TildeB<Frame::Inertial>>,
                  ::Tags::NormalDotFlux<Tags::TildePhi>,
-                 LargestOutgoingCharSpeed, LargestIngoingCharSpeed>;
+                 LargestOutgoingCharSpeed, LargestIngoingCharSpeed,
+                 FastOutgoingCharSpeed, FastIngoingCharSpeed,
+                 InterfaceUnitNormal, InterfaceUnitNormalVector>;
   using dg_package_data_temporary_tags = tmpl::list<
       gr::Tags::Lapse<DataVector>, gr::Tags::Shift<DataVector, 3>,
-      hydro::Tags::SpatialVelocityOneForm<DataVector, 3, Frame::Inertial>>;
+      hydro::Tags::SpatialVelocityOneForm<DataVector, 3, Frame::Inertial>,
+      gr::Tags::SpatialMetric<DataVector, 3>>;
   using dg_package_data_primitive_tags =
       tmpl::list<hydro::Tags::RestMassDensity<DataVector>,
                  hydro::Tags::ElectronFraction<DataVector>,
@@ -152,7 +256,7 @@ class Hll final : public evolution::BoundaryCorrection {
                  hydro::Tags::SpatialVelocity<DataVector, 3>>;
   using dg_package_data_volume_tags =
       tmpl::list<hydro::Tags::GrmhdEquationOfState>;
-    using dg_boundary_terms_volume_tags = tmpl::list<>;
+  using dg_boundary_terms_volume_tags = tmpl::list<>;
 
   double dg_package_data(
       gsl::not_null<Scalar<DataVector>*> packaged_tilde_d,
@@ -171,6 +275,12 @@ class Hll final : public evolution::BoundaryCorrection {
       gsl::not_null<Scalar<DataVector>*> packaged_normal_dot_flux_tilde_phi,
       gsl::not_null<Scalar<DataVector>*> packaged_largest_outgoing_char_speed,
       gsl::not_null<Scalar<DataVector>*> packaged_largest_ingoing_char_speed,
+      gsl::not_null<Scalar<DataVector>*> packaged_fast_outgoing_char_speed,
+      gsl::not_null<Scalar<DataVector>*> packaged_fast_ingoing_char_speed,
+      gsl::not_null<tnsr::i<DataVector, 3, Frame::Inertial>*>
+          packaged_interface_unit_normal,
+      gsl::not_null<tnsr::I<DataVector, 3, Frame::Inertial>*>
+          packaged_interface_unit_normal_vector,
 
       const Scalar<DataVector>& tilde_d, const Scalar<DataVector>& tilde_ye,
       const Scalar<DataVector>& tilde_tau,
@@ -188,6 +298,7 @@ class Hll final : public evolution::BoundaryCorrection {
       const Scalar<DataVector>& lapse,
       const tnsr::I<DataVector, 3, Frame::Inertial>& shift,
       const tnsr::i<DataVector, 3, Frame::Inertial>& spatial_velocity_one_form,
+      const tnsr::ii<DataVector, 3, Frame::Inertial>& spatial_metric,
 
       const Scalar<DataVector>& rest_mass_density,
       const Scalar<DataVector>& electron_fraction,
@@ -227,6 +338,11 @@ class Hll final : public evolution::BoundaryCorrection {
       const Scalar<DataVector>& normal_dot_flux_tilde_phi_int,
       const Scalar<DataVector>& largest_outgoing_char_speed_int,
       const Scalar<DataVector>& largest_ingoing_char_speed_int,
+      const Scalar<DataVector>& fast_outgoing_char_speed_int,
+      const Scalar<DataVector>& fast_ingoing_char_speed_int,
+      const tnsr::i<DataVector, 3, Frame::Inertial>& interface_unit_normal_int,
+      const tnsr::I<DataVector, 3, Frame::Inertial>&
+          interface_unit_normal_vector_int,
       const Scalar<DataVector>& tilde_d_ext,
       const Scalar<DataVector>& tilde_ye_ext,
       const Scalar<DataVector>& tilde_tau_ext,
@@ -243,6 +359,11 @@ class Hll final : public evolution::BoundaryCorrection {
       const Scalar<DataVector>& normal_dot_flux_tilde_phi_ext,
       const Scalar<DataVector>& largest_outgoing_char_speed_ext,
       const Scalar<DataVector>& largest_ingoing_char_speed_ext,
+      const Scalar<DataVector>& fast_outgoing_char_speed_ext,
+      const Scalar<DataVector>& fast_ingoing_char_speed_ext,
+      const tnsr::i<DataVector, 3, Frame::Inertial>& interface_unit_normal_ext,
+      const tnsr::I<DataVector, 3, Frame::Inertial>&
+          interface_unit_normal_vector_ext,
       dg::Formulation dg_formulation);
 
  private:
