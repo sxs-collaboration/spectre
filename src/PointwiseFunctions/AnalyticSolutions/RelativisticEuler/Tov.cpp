@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <ostream>
 #include <pup.h>
 #include <string>
@@ -160,7 +161,8 @@ void lindblom_rhs(
 
   // At the center of the star: (u,v) = (0,0)
   if (UNLIKELY((radius_squared < 1.0e-20) and (mass_over_radius < 1.0e-20))) {
-    d_radius_squared = -3.0 / (2.0 * M_PI * (energy_density + 3.0 * pressure));
+    d_radius_squared =
+        -3.0 / (2.0 * std::numbers::pi * (energy_density + 3.0 * pressure));
     d_mass_over_radius =
         -2.0 * energy_density / (energy_density + 3.0 * pressure);
     if constexpr (CoordSystem == TovCoordinates::Isotropic) {
@@ -179,11 +181,12 @@ void lindblom_rhs(
   } else {
     const double one_minus_two_m_over_r = 1.0 - 2.0 * mass_over_radius;
     const double denominator =
-        4.0 * M_PI * radius_squared * pressure + mass_over_radius;
+        4.0 * std::numbers::pi * radius_squared * pressure + mass_over_radius;
     const double common_factor = one_minus_two_m_over_r / denominator;
     d_radius_squared = -2.0 * radius_squared * common_factor;
     d_mass_over_radius =
-        -(4.0 * M_PI * radius_squared * energy_density - mass_over_radius) *
+        -(4.0 * std::numbers::pi * radius_squared * energy_density -
+          mass_over_radius) *
         common_factor;
     if constexpr (CoordSystem == TovCoordinates::Isotropic) {
       double& d_log_conformal_factor = (*dvars)[2];
@@ -198,7 +201,8 @@ void lindblom_rhs(
           0.5 * (dlog_harmonic_radius - 1.0) * common_factor;
       d_dlog_harmonic_radius =
           -(2.0 -
-            (1.0 + 4.0 * M_PI * radius_squared * (pressure - energy_density)) *
+            (1.0 + 4.0 * std::numbers::pi * radius_squared *
+                       (pressure - energy_density)) *
                 dlog_harmonic_radius -
             one_minus_two_m_over_r * square(dlog_harmonic_radius)) /
           denominator;
