@@ -29,6 +29,8 @@ target_link_libraries(
   DataStructures
   Domain
   DomainCreators
+  GeneralRelativity
+  GrSolutionsTestHelpers
   Hydro
   RelativisticEulerSolutions
   Options

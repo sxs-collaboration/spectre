@@ -18,7 +18,8 @@ namespace RelativisticEuler::Solutions::py_bindings {
 void bind_tov(py::module& m) {
   py::enum_<TovCoordinates>(m, "TovCoordinates")
       .value("Schwarzschild", TovCoordinates::Schwarzschild)
-      .value("Isotropic", TovCoordinates::Isotropic);
+      .value("Isotropic", TovCoordinates::Isotropic)
+      .value("Harmonic", TovCoordinates::Harmonic);
   py::class_<TovSolution>(m, "Tov")
       .def(py::init<const EquationsOfState::EquationOfState<true, 1>&, double,
                     TovCoordinates, double, double, double>(),
@@ -36,12 +37,26 @@ void bind_tov(py::module& m) {
            py::vectorize(&TovSolution::log_specific_enthalpy<double>))
       .def("conformal_factor",
            py::vectorize(&TovSolution::conformal_factor<double>))
+      .def("dlog_harmonic_radius_dlog_areal_radius",
+           py::vectorize(
+               &TovSolution::dlog_harmonic_radius_dlog_areal_radius<double>))
+      .def("harmonic_exterior_constant",
+           &TovSolution::harmonic_exterior_constant)
+      .def("harmonic_radius_in_exterior",
+           py::vectorize(&TovSolution::harmonic_radius_in_exterior<double>))
+      .def("dr_harmonic_radius_in_exterior",
+           py::vectorize(&TovSolution::dr_harmonic_radius_in_exterior<double>))
+      .def("areal_radius_in_exterior",
+           py::vectorize(&TovSolution::areal_radius_in_exterior<double>))
       .def_property_readonly("mass_over_radius_interpolant",
                              &TovSolution::mass_over_radius_interpolant)
       .def_property_readonly("log_specific_enthalpy_interpolant",
                              &TovSolution::log_specific_enthalpy_interpolant)
       .def_property_readonly("conformal_factor_interpolant",
-                             &TovSolution::conformal_factor_interpolant);
+                             &TovSolution::conformal_factor_interpolant)
+      .def_property_readonly(
+          "dlog_harmonic_radius_dlog_areal_radius_interpolant",
+          &TovSolution::dlog_harmonic_radius_dlog_areal_radius_interpolant);
 }
 
 }  // namespace RelativisticEuler::Solutions::py_bindings

@@ -308,6 +308,7 @@ SPECTRE_TEST_CASE("Unit.PointwiseFunctions.AnalyticData.GrMhd.MagTovStar",
   test_equality();
   test_magnetized_tov_star(TovCoordinates::Schwarzschild);
   test_magnetized_tov_star(TovCoordinates::Isotropic);
+  test_magnetized_tov_star(TovCoordinates::Harmonic);
 }
 
 }  // namespace

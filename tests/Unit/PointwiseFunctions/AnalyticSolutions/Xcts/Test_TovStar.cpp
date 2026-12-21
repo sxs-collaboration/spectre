@@ -125,6 +125,7 @@ SPECTRE_TEST_CASE("Unit.PointwiseFunctions.AnalyticSolutions.Xcts.TovStar",
                   "[PointwiseFunctions][Unit]") {
   test_solution(TovCoordinates::Schwarzschild);
   test_solution(TovCoordinates::Isotropic);
+  test_solution(TovCoordinates::Harmonic);
 }
 
 }  // namespace
