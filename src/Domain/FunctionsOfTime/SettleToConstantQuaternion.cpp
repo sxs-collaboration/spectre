@@ -28,9 +28,10 @@ std::array<double, MaxDerivReturned + 1> quat_norm_and_derivs(
                          gsl::at(result, 0);
     if constexpr (MaxDerivReturned > 1) {
       gsl::at(result, 2) =
-          sum(square(gsl::at(unnormalized_func_and_derivs, 1)) +
-              gsl::at(unnormalized_func_and_derivs, 0) *
-                  gsl::at(unnormalized_func_and_derivs, 2)) /
+          (sum(square(gsl::at(unnormalized_func_and_derivs, 1)) +
+               gsl::at(unnormalized_func_and_derivs, 0) *
+                   gsl::at(unnormalized_func_and_derivs, 2)) -
+           square(gsl::at(result, 1))) /
           gsl::at(result, 0);
     }
   }
