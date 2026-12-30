@@ -52,6 +52,13 @@ void test(
   const double lambdas6_norm = norm(lambdas6[0]);
   CHECK(approx(lambdas6_norm) == 1.0);
 
+  // Check that the derivatives are those of a unit quaternion q, i.e. that
+  // they satisfy the first and second time derivatives of q.q = 1
+  const auto lambdas7 =
+      f_of_t->func_and_2_derivs(match_time + decay_time * 0.34);
+  CHECK(approx(sum(lambdas7[0] * lambdas7[1])) == 0.0);
+  CHECK(approx(sum(lambdas7[0] * lambdas7[2] + square(lambdas7[1]))) == 0.0);
+
   // test time_bounds function
   const auto t_bounds = f_of_t->time_bounds();
   CHECK(t_bounds[0] == match_time);
