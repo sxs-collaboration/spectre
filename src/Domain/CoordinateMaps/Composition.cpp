@@ -230,6 +230,36 @@ Composition<Frames, Dim, std::index_sequence<Is...>>::
 }
 
 template <typename Frames, size_t Dim, size_t... Is>
+[[noreturn]] Jacobian<DataVector, Dim, tmpl::front<Frames>, tmpl::back<Frames>>
+Composition<Frames, Dim, std::index_sequence<Is...>>::hessian_time_space(
+    tnsr::I<DataVector, Dim, SourceFrame> /*source_point*/,
+    const double /*time*/, const FuncOfTimeMap& /*functions_of_time*/) const {
+  ERROR(
+      "hessian_time_space is not yet implemented in 'Composition'. Please "
+      "implement this function if you need it.");
+}
+
+template <typename Frames, size_t Dim, size_t... Is>
+[[noreturn]] tnsr::I<DataVector, Dim, tmpl::back<Frames>>
+Composition<Frames, Dim, std::index_sequence<Is...>>::hessian_time_time(
+    tnsr::I<DataVector, Dim, SourceFrame> /*source_point*/,
+    const double /*time*/, const FuncOfTimeMap& /*functions_of_time*/) const {
+  ERROR(
+      "hessian_time_time is not yet implemented in 'Composition'. Please "
+      "implement this function if you need it.");
+}
+
+template <typename Frames, size_t Dim, size_t... Is>
+[[noreturn]] Hessian<DataVector, Dim, tmpl::front<Frames>, tmpl::back<Frames>>
+Composition<Frames, Dim, std::index_sequence<Is...>>::hessian_space_space(
+    tnsr::I<DataVector, Dim, SourceFrame> /*source_point*/,
+    const double /*time*/, const FuncOfTimeMap& /*functions_of_time*/) const {
+  ERROR(
+      "hessian_space_space is not yet implemented in 'Composition'. Please "
+      "implement this function if you need it.");
+}
+
+template <typename Frames, size_t Dim, size_t... Is>
 [[noreturn]] std::unique_ptr<
     CoordinateMapBase<tmpl::front<Frames>, Frame::Grid, Dim>>
 Composition<Frames, Dim, std::index_sequence<Is...>>::get_to_grid_frame()

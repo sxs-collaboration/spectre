@@ -277,6 +277,20 @@ void test_3d() {
   const auto alt_inv_hessian = inv_hessian_helper(map, xi);
   CHECK_ITERABLE_APPROX(inv_hessian, alt_inv_hessian);
 #endif  // SPECTRE_AUTODIFF
+
+  // The analytic Hessians are not implemented for a Composition
+  CHECK_THROWS_WITH(
+      map.hessian_time_space(xi),
+      Catch::Matchers::ContainsSubstring(
+          "hessian_time_space is not yet implemented in 'Composition'"));
+  CHECK_THROWS_WITH(
+      map.hessian_time_time(xi),
+      Catch::Matchers::ContainsSubstring(
+          "hessian_time_time is not yet implemented in 'Composition'"));
+  CHECK_THROWS_WITH(
+      map.hessian_space_space(xi),
+      Catch::Matchers::ContainsSubstring(
+          "hessian_space_space is not yet implemented in 'Composition'"));
 }
 
 void test_unsupported_autodiff() {
