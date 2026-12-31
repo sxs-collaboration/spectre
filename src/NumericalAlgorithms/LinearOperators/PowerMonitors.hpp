@@ -250,6 +250,38 @@ struct ConvergenceInfo {
 ConvergenceInfo convergence_rate_and_number_of_pile_up_modes(
     const DataVector& power_monitor, size_t number_of_filtered_modes = 0);
 
+/*!
+ * \ingroup SpectralGroup
+ * \brief Returns the convergence rate and the number of pile up modes of a
+ * power monitor as SpEC computes them.
+ *
+ * \details Evaluates Eqs. (53) and (56) of \cite Szilagyi2014fna as in
+ * `convergence_rate_and_number_of_pile_up_modes`. The implementation follows
+ * SpEC's `ComputeGridDiagnostics` which is different in the following ways:
+ *
+ * - The average for the convergence rate only includes the fits to five or
+ *   more modes, \f$k_2 \geq k_1 + 4\f$. It also includes a fit to the lowest
+ *   third of the unfiltered modes, but to at least four modes.
+ * - A mode around which the power increases has a local convergence rate of
+ *   zero, \f$\tilde{\mathcal{C}}_j = \max\left(0,
+ *   -\mathcal{S}(j,\min(\tilde{N}-1,j+4))\right)\f$, so it counts as one pile
+ *   up mode.
+ * - The sum over the pile up modes starts at the second mode (one-indexed
+ *   counting).
+ * - Modes that are exactly zero are ignored.
+ *
+ * Any number of modes is allowed. There are no pile up modes if fewer than
+ * three unfiltered modes are nonzero. Both the convergence rate and the number
+ * of pile up modes are zero if all nonzero modes are equal, e.g. for a
+ * constant function.
+ *
+ * \param power_monitor The power monitor.
+ * \param number_of_filtered_modes How many of the highest modes of the
+ * power monitor are filtered (default 0).
+ */
+ConvergenceInfo spec_convergence_rate_and_number_of_pile_up_modes(
+    const DataVector& power_monitor, size_t number_of_filtered_modes = 0);
+
 /// @{
 /*!
  * \brief Return the radial power monitor for a tensor component on a

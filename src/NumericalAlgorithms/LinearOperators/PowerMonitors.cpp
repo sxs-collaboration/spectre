@@ -554,6 +554,123 @@ ConvergenceInfo convergence_rate_and_number_of_pile_up_modes(
   return result;
 }
 
+ConvergenceInfo spec_convergence_rate_and_number_of_pile_up_modes(
+    const DataVector& power_monitor, const size_t number_of_filtered_modes) {
+  ASSERT(power_monitor.size() >= number_of_filtered_modes,
+         "The power monitor has "
+             << power_monitor.size()
+             << " modes, which is fewer than the number of filtered modes "
+             << number_of_filtered_modes << ".");
+  const size_t number_of_unfiltered_modes =
+      power_monitor.size() - number_of_filtered_modes;
+
+  // SpEC ignores the modes that are exactly zero. The fits below index into
+  // the remaining modes, of which the unfiltered ones come first.
+  DataVector mode_numbers(power_monitor.size());
+  DataVector log_power(power_monitor.size());
+  size_t number_of_nonzero_modes = 0;
+  // The number of unfiltered modes that are nonzero
+  size_t number_of_modes = 0;
+  double min_log_power = std::numeric_limits<double>::infinity();
+  double max_log_power = -std::numeric_limits<double>::infinity();
+  for (size_t k = 0; k < power_monitor.size(); ++k) {
+    if (power_monitor[k] == 0.0) {
+      continue;
+    }
+    mode_numbers[number_of_nonzero_modes] = static_cast<double>(k);
+    log_power[number_of_nonzero_modes] = log10(std::abs(power_monitor[k]));
+    min_log_power = std::min(min_log_power, log_power[number_of_nonzero_modes]);
+    max_log_power = std::max(max_log_power, log_power[number_of_nonzero_modes]);
+    ++number_of_nonzero_modes;
+    if (k < number_of_unfiltered_modes) {
+      ++number_of_modes;
+    }
+  }
+
+  ConvergenceInfo result{.convergence_rate = 0.0,
+                         .number_of_pile_up_modes = 0.0};
+  // SpEC does not evaluate a spectrum in which all nonzero modes are equal,
+  // including the filtered ones.
+  if (number_of_modes == 0 or max_log_power == min_log_power or
+      max_log_power - min_log_power <
+          1.e-10 * std::abs(min_log_power + max_log_power)) {
+    return result;
+  }
+
+  // A linear fit to the nonzero modes `first` to `last`
+  const auto fit = [&mode_numbers, &log_power](const size_t first,
+                                               const size_t last) {
+    const DataVector mode_numbers_to_fit(&mode_numbers[first],
+                                         last - first + 1);
+    const DataVector log_power_to_fit(&log_power[first], last - first + 1);
+    return intrp::linear_regression(mode_numbers_to_fit, log_power_to_fit);
+  };
+  const auto slope = [&fit, &mode_numbers, &log_power](const size_t first,
+                                                       const size_t last) {
+    return last == first + 1 ? (log_power[last] - log_power[first]) /
+                                   (mode_numbers[last] - mode_numbers[first])
+                             : fit(first, last).slope;
+  };
+
+  if (number_of_modes < 3) {
+    if (number_of_modes == 2) {
+      result.convergence_rate = -slope(0, 1);
+    }
+    return result;
+  }
+
+  // Convergence rate, Eq. (53) of arXiv:1405.3693. SpEC adds a fit to the
+  // lowest third of the modes, where it fits at least four modes even if one
+  // of them is filtered.
+  std::vector<double> slopes{};
+  std::vector<double> slope_errors{};
+  slopes.reserve(3 * number_of_modes);
+  slope_errors.reserve(3 * number_of_modes);
+  const auto add_fit = [&fit, &slopes, &slope_errors](const size_t first,
+                                                      const size_t last) {
+    const auto fit_result = fit(first, last);
+    slopes.push_back(fit_result.slope);
+    slope_errors.push_back(fit_result.delta_slope);
+  };
+  add_fit(0, std::min(number_of_nonzero_modes,
+                      std::max(number_of_modes / 3, size_t{4})) -
+                 1);
+  for (size_t first = 0; first < 3; ++first) {
+    for (size_t last = first + 4; last < number_of_modes; ++last) {
+      add_fit(first, last);
+    }
+  }
+  // Like SpEC, add a small fraction of the largest error to each error so
+  // that no weight is infinite. The floor keeps the weights finite also if
+  // all errors vanish.
+  const double epsilon =
+      std::max(1.e-3 * std::ranges::max(slope_errors), 1.e-15);
+  double sum_of_weights = 0.0;
+  double weighted_sum_of_slopes = 0.0;
+  for (size_t i = 0; i < slopes.size(); ++i) {
+    const double weight = 1.0 / (epsilon + slope_errors[i]);
+    sum_of_weights += weight;
+    weighted_sum_of_slopes += weight * slopes[i];
+  }
+  result.convergence_rate = -weighted_sum_of_slopes / sum_of_weights;
+
+  // Number of pile up modes, Eq. (56) of arXiv:1405.3693
+  for (size_t first = 1; first + 1 < number_of_modes; ++first) {
+    // SpEC does not let the local convergence rate be negative, so a mode
+    // around which the power increases counts as one pile up mode.
+    const double local_convergence_rate =
+        std::max(0.0, -slope(first, std::min(number_of_modes - 1, first + 4)));
+    // Like SpEC, add nothing if the squared ratio of the convergence rates is
+    // 16 or larger, where the term is below 1.e-222. This also avoids
+    // dividing by a convergence rate that is zero.
+    if (local_convergence_rate < 4.0 * std::abs(result.convergence_rate)) {
+      result.number_of_pile_up_modes +=
+          exp(-32.0 * square(local_convergence_rate / result.convergence_rate));
+    }
+  }
+  return result;
+}
+
 #define DTYPE(data) BOOST_PP_TUPLE_ELEM(0, data)
 #define DIM(data) BOOST_PP_TUPLE_ELEM(1, data)
 

@@ -72,6 +72,10 @@ using DbTags =
 // one the number of filtered modes depends on the number of modes.
 constexpr unsigned half_power = 8;
 
+// More pile-up modes than any mesh in this test has modes, so that the number
+// of pile-up modes does not affect the decision.
+constexpr double no_pile_up_limit = 1.0e3;
+
 Filters::Hypercube<3, FilteredTags> hypercube_filter(
     const bool enable, const bool volume_filter_on_substep,
     const std::optional<size_t> volume_filter_every_n_steps) {
@@ -125,6 +129,20 @@ DataVector sum_of_profiles(const Mesh<3>& mesh,
   return result;
 }
 
+// Modal coefficients that fall off as a power law up to the given mode, and
+// much more slowly above it. The modes above it are pile-up modes.
+ModalVector power_law_with_tail(const size_t number_of_modes, const double rate,
+                                const size_t last_converging_mode,
+                                const double tail_rate) {
+  ModalVector result = power_law(number_of_modes, rate);
+  for (size_t k = last_converging_mode + 1; k < number_of_modes; ++k) {
+    result[k] =
+        result[last_converging_mode] *
+        pow(10.0, -tail_rate * static_cast<double>(k - last_converging_mode));
+  }
+  return result;
+}
+
 // The truncation error and the truncation error with one less mode, in each
 // direction.
 using Errors = std::array<std::array<double, 2>, 3>;
@@ -144,6 +162,17 @@ Errors errors_of(const std::array<DataVector, 3>& power, const Mesh<3>& mesh,
   return result;
 }
 
+std::array<double, 3> pile_up_modes_of(const std::array<DataVector, 3>& power) {
+  std::array<double, 3> result{};
+  for (size_t d = 0; d < 3; ++d) {
+    gsl::at(result, d) =
+        PowerMonitors::spec_convergence_rate_and_number_of_pile_up_modes(
+            gsl::at(power, d))
+            .number_of_pile_up_modes;
+  }
+  return result;
+}
+
 // Checks that each direction is refined exactly when the target is below the
 // truncation error, and coarsened exactly when the target is at least the
 // truncation error with one less mode times SpEC's margin.
@@ -156,8 +185,8 @@ void check_thresholds(const Mesh<3>& mesh, const Filter& filter,
   for (size_t d = 0; d < 3; ++d) {
     CAPTURE(d);
     const auto flag = [&](const double target) {
-      return gsl::at(evaluate(gh::AmrCriteria::SpecP{target}, mesh, filter,
-                              spacetime_metric, pi, phi),
+      return gsl::at(evaluate(gh::AmrCriteria::SpecP{target, no_pile_up_limit},
+                              mesh, filter, spacetime_metric, pi, phi),
                      d);
     };
     const double error = gsl::at(expected_errors, d)[0];
@@ -177,7 +206,8 @@ void test_creation_and_serialization() {
       TestHelpers::test_factory_creation<amr::Criterion,
                                          gh::AmrCriteria::SpecP>(
           "SpecP:\n"
-          "  RelativeTruncationTarget: 1.e-4\n");
+          "  RelativeTruncationTarget: 1.e-4\n"
+          "  MaxPileUpModes: 3.0\n");
   CHECK(created->type() == amr::Criteria::Type::p);
   CHECK(created->observation_name() == "SpecP");
   const auto copied = serialize_and_deserialize(created);
@@ -192,8 +222,8 @@ void test_creation_and_serialization() {
   const tnsr::aa<DataVector, 3> pi{number_of_grid_points, 0.0};
   const tnsr::iaa<DataVector, 3> phi{number_of_grid_points, 0.0};
   const Filters::None<3, FilteredTags> filter{std::nullopt};
-  const auto expected = evaluate(gh::AmrCriteria::SpecP{1.e-4}, mesh, filter,
-                                 spacetime_metric, pi, phi);
+  const auto expected = evaluate(gh::AmrCriteria::SpecP{1.e-4, 3.0}, mesh,
+                                 filter, spacetime_metric, pi, phi);
   // The slowly decaying direction is refined, the quickly decaying one
   // coarsened.
   CHECK(expected == std::array{amr::Flag::IncreaseResolution,
@@ -268,8 +298,9 @@ void test_decisions() {
   {
     INFO("Fields that vanish are left alone");
     for (const double target : {0.0, 1.e-4, 1.e10}) {
-      CHECK(evaluate(gh::AmrCriteria::SpecP{target}, mesh, no_filter, zero_aa,
-                     zero_aa, zero_iaa) == make_array<3>(amr::Flag::DoNothing));
+      CHECK(evaluate(gh::AmrCriteria::SpecP{target, 0.0}, mesh, no_filter,
+                     zero_aa, zero_aa,
+                     zero_iaa) == make_array<3>(amr::Flag::DoNothing));
     }
   }
   {
@@ -283,24 +314,204 @@ void test_decisions() {
     const tnsr::aa<DataVector, 3> pi{small_mesh.number_of_grid_points(), 0.0};
     const tnsr::iaa<DataVector, 3> phi{small_mesh.number_of_grid_points(), 0.0};
     // Three unfiltered modes can be coarsened to two.
-    CHECK(evaluate(gh::AmrCriteria::SpecP{1.e10}, small_mesh, no_filter,
-                   spacetime_metric, pi,
+    CHECK(evaluate(gh::AmrCriteria::SpecP{1.e10, no_pile_up_limit}, small_mesh,
+                   no_filter, spacetime_metric, pi,
                    phi) == make_array<3>(amr::Flag::DecreaseResolution));
     // The filter removes the highest of the three modes, and two unfiltered
     // modes cannot be coarsened.
     const auto filter = hypercube_filter(true, true, std::nullopt);
-    CHECK(evaluate(gh::AmrCriteria::SpecP{1.e10}, small_mesh, filter,
-                   spacetime_metric, pi,
+    CHECK(evaluate(gh::AmrCriteria::SpecP{1.e10, no_pile_up_limit}, small_mesh,
+                   filter, spacetime_metric, pi,
                    phi) == make_array<3>(amr::Flag::DoNothing));
     // One unfiltered mode is not enough.
     const Mesh<3> smallest_mesh{2, Spectral::Basis::Legendre,
                                 Spectral::Quadrature::GaussLobatto};
-    CHECK_THROWS_WITH(evaluate(gh::AmrCriteria::SpecP{1.e10}, smallest_mesh,
-                               filter, tnsr::aa<DataVector, 3>{8_st, 1.0},
-                               tnsr::aa<DataVector, 3>{8_st, 0.0},
-                               tnsr::iaa<DataVector, 3>{8_st, 0.0}),
-                      Catch::Matchers::ContainsSubstring(
-                          "at least two unfiltered modes in every direction"));
+    CHECK_THROWS_WITH(
+        evaluate(gh::AmrCriteria::SpecP{1.e10, no_pile_up_limit}, smallest_mesh,
+                 filter, tnsr::aa<DataVector, 3>{8_st, 1.0},
+                 tnsr::aa<DataVector, 3>{8_st, 0.0},
+                 tnsr::iaa<DataVector, 3>{8_st, 0.0}),
+        Catch::Matchers::ContainsSubstring(
+            "at least two unfiltered modes in every direction"));
+  }
+}
+
+void test_pile_up_modes() {
+  const Mesh<3> mesh{{{10, 12, 14}},
+                     Spectral::Basis::Legendre,
+                     Spectral::Quadrature::GaussLobatto};
+  const size_t number_of_grid_points = mesh.number_of_grid_points();
+  const tnsr::aa<DataVector, 3> zero_aa{number_of_grid_points, 0.0};
+  const tnsr::iaa<DataVector, 3> zero_iaa{number_of_grid_points, 0.0};
+  const Filters::None<3, FilteredTags> no_filter{std::nullopt};
+  const auto no_filtered_modes = make_array<3>(0_st);
+  const double margin = pow(10.0, 0.1);
+  // Much smaller than the differences between the thresholds.
+  const double epsilon = 1.e-3;
+
+  {
+    INFO("Several pile-up modes");
+    // The pile-up modes still converge a little, so that the truncation error
+    // with one less mode is larger than the current one.
+    auto spacetime_metric = zero_aa;
+    get<0, 0>(spacetime_metric) =
+        sum_of_profiles(mesh, {{power_law_with_tail(10, 1.0, 6, 0.05),
+                                power_law_with_tail(12, 1.0, 7, 0.05),
+                                power_law_with_tail(14, 1.0, 8, 0.05)}});
+    const auto power =
+        PowerMonitors::spec_power_monitors(get<0, 0>(spacetime_metric), mesh);
+    const auto errors = errors_of(power, mesh, no_filtered_modes);
+    const auto pile_up_modes = pile_up_modes_of(power);
+
+    // A second group that converges, so it has no pile-up modes.
+    auto pi = zero_aa;
+    get<1, 2>(pi) = sum_of_profiles(
+        mesh, {{power_law(10, 0.3), power_law(12, 0.3), power_law(14, 0.3)}});
+    const auto pile_up_modes_of_pi = pile_up_modes_of(
+        PowerMonitors::spec_power_monitors(get<1, 2>(pi), mesh));
+
+    for (size_t d = 0; d < 3; ++d) {
+      CAPTURE(d);
+      const double error = gsl::at(errors, d)[0];
+      const double error_with_one_less_mode = gsl::at(errors, d)[1];
+      const double pile_up = gsl::at(pile_up_modes, d);
+      CAPTURE(error);
+      CAPTURE(error_with_one_less_mode);
+      CAPTURE(pile_up);
+      // Make sure that the thresholds below are distinct.
+      CHECK(error_with_one_less_mode > 1.1 * error);
+      CHECK(pile_up > 2.5);
+      const auto flag = [&](const double target,
+                            const double max_pile_up_modes) {
+        return gsl::at(
+            evaluate(gh::AmrCriteria::SpecP{target, max_pile_up_modes}, mesh,
+                     no_filter, spacetime_metric, zero_aa, zero_iaa),
+            d);
+      };
+
+      // The error with one less mode is above the target. A mode is added
+      // only if the current error is above the target as well and the number
+      // of pile-up modes is below the maximum by SpEC's buffer of 1.5. A mode
+      // is removed only if there are too many pile-up modes even with one
+      // less.
+      for (const double target :
+           {0.999 * error, 0.999 * error_with_one_less_mode}) {
+        CAPTURE(target);
+        const auto flag_with_enough_modes = target < error
+                                                ? amr::Flag::IncreaseResolution
+                                                : amr::Flag::DoNothing;
+        CHECK(flag(target, no_pile_up_limit) == flag_with_enough_modes);
+        CHECK(flag(target, pile_up + 1.5 + epsilon) == flag_with_enough_modes);
+        CHECK(flag(target, pile_up + 1.5 - epsilon) == amr::Flag::DoNothing);
+        CHECK(flag(target, pile_up + epsilon) == amr::Flag::DoNothing);
+        CHECK(flag(target, pile_up - epsilon) == amr::Flag::DoNothing);
+        CHECK(flag(target, pile_up - 1.1 + epsilon) == amr::Flag::DoNothing);
+        CHECK(flag(target, pile_up - 1.1 - epsilon) ==
+              amr::Flag::DecreaseResolution);
+      }
+      // The error with one less mode is below the target, but not by SpEC's
+      // margin. A mode is removed only if there are too many pile-up modes.
+      CHECK(flag(1.001 * error_with_one_less_mode, pile_up + epsilon) ==
+            amr::Flag::DoNothing);
+      CHECK(flag(1.001 * error_with_one_less_mode, pile_up - epsilon) ==
+            amr::Flag::DecreaseResolution);
+      // The error with one less mode is below the target by SpEC's margin. A
+      // mode is removed whatever the number of pile-up modes is.
+      for (const double max_pile_up_modes :
+           {no_pile_up_limit, pile_up + epsilon, pile_up - epsilon,
+            pile_up - 1.1 - epsilon}) {
+        CHECK(flag(1.001 * margin * error_with_one_less_mode,
+                   max_pile_up_modes) == amr::Flag::DecreaseResolution);
+      }
+
+      // The group with fewer pile-up modes decides. Here it has none, so a
+      // mode is added although the metric alone has too many pile-up modes.
+      CHECK(gsl::at(pile_up_modes_of_pi, d) < epsilon);
+      CHECK(flag(0.0, pile_up - 1.1 - epsilon) ==
+            amr::Flag::DecreaseResolution);
+      CHECK(
+          gsl::at(evaluate(gh::AmrCriteria::SpecP{0.0, pile_up - 1.1 - epsilon},
+                           mesh, no_filter, spacetime_metric, pi, zero_iaa),
+                  d) == amr::Flag::IncreaseResolution);
+    }
+  }
+  {
+    INFO("At most one pile-up mode");
+    // Only the highest mode does not converge.
+    auto spacetime_metric = zero_aa;
+    get<0, 0>(spacetime_metric) =
+        sum_of_profiles(mesh, {{power_law_with_tail(10, 1.0, 8, 0.05),
+                                power_law_with_tail(12, 1.0, 10, 0.05),
+                                power_law_with_tail(14, 1.0, 12, 0.05)}});
+    const auto power =
+        PowerMonitors::spec_power_monitors(get<0, 0>(spacetime_metric), mesh);
+    const auto errors = errors_of(power, mesh, no_filtered_modes);
+    const auto pile_up_modes = pile_up_modes_of(power);
+    for (size_t d = 0; d < 3; ++d) {
+      CAPTURE(d);
+      const double error = gsl::at(errors, d)[0];
+      const double error_with_one_less_mode = gsl::at(errors, d)[1];
+      const double pile_up = gsl::at(pile_up_modes, d);
+      CAPTURE(pile_up);
+      CHECK(pile_up > 0.5);
+      CHECK(pile_up < 1.0);
+      const auto flag = [&](const double target,
+                            const double max_pile_up_modes) {
+        return gsl::at(
+            evaluate(gh::AmrCriteria::SpecP{target, max_pile_up_modes}, mesh,
+                     no_filter, spacetime_metric, zero_aa, zero_iaa),
+            d);
+      };
+      // With at most one pile-up mode a mode is added even if no pile-up
+      // modes are allowed.
+      CHECK(flag(0.999 * error, 0.0) == amr::Flag::IncreaseResolution);
+      CHECK(flag(1.001 * error, 0.0) == amr::Flag::DoNothing);
+      CHECK(flag(1.001 * error_with_one_less_mode, 0.0) ==
+            amr::Flag::DecreaseResolution);
+      CHECK(flag(1.001 * error_with_one_less_mode, pile_up + epsilon) ==
+            amr::Flag::DoNothing);
+    }
+  }
+  {
+    INFO("Pile-up modes with increasing power");
+    // As in SpEC, the modes around which the power increases count as pile-up
+    // modes.
+    auto spacetime_metric = zero_aa;
+    get<0, 0>(spacetime_metric) =
+        sum_of_profiles(mesh, {{power_law_with_tail(10, 1.0, 5, -0.5),
+                                power_law_with_tail(12, 1.0, 7, -0.5),
+                                power_law_with_tail(14, 1.0, 9, -0.5)}});
+    const auto pile_up_modes = pile_up_modes_of(
+        PowerMonitors::spec_power_monitors(get<0, 0>(spacetime_metric), mesh));
+    for (size_t d = 0; d < 3; ++d) {
+      CAPTURE(d);
+      CHECK(gsl::at(pile_up_modes, d) > 5.0);
+    }
+    CHECK(evaluate(gh::AmrCriteria::SpecP{0.0, 3.0}, mesh, no_filter,
+                   spacetime_metric, zero_aa,
+                   zero_iaa) == make_array<3>(amr::Flag::DecreaseResolution));
+  }
+  {
+    INFO("Three unfiltered modes");
+    // At most one pile-up mode can be found, which never keeps a mode from
+    // being added.
+    const auto check = [&](const size_t number_of_modes, const Filter& filter) {
+      const Mesh<3> small_mesh{number_of_modes, Spectral::Basis::Legendre,
+                               Spectral::Quadrature::GaussLobatto};
+      const size_t size = small_mesh.number_of_grid_points();
+      // The highest unfiltered mode does not converge.
+      tnsr::aa<DataVector, 3> spacetime_metric{size, 0.0};
+      get<0, 0>(spacetime_metric) = sum_of_profiles(
+          small_mesh,
+          make_array<3>(power_law_with_tail(number_of_modes, 1.0, 1, 0.0)));
+      CHECK(evaluate(gh::AmrCriteria::SpecP{0.0, 0.0}, small_mesh, filter,
+                     spacetime_metric, tnsr::aa<DataVector, 3>{size, 0.0},
+                     tnsr::iaa<DataVector, 3>{size, 0.0}) ==
+            make_array<3>(amr::Flag::IncreaseResolution));
+    };
+    check(3, no_filter);
+    // The filter removes the highest of the four modes.
+    check(4, hypercube_filter(true, true, std::nullopt));
   }
 }
 
@@ -392,8 +603,8 @@ void test_filtered_modes(const Spectral::Basis basis) {
         4,    std::nullopt, 64_st,        true,        std::nullopt,
         true, false,        std::nullopt, std::nullopt};
     CHECK_THROWS_WITH(
-        evaluate(gh::AmrCriteria::SpecP{1.e-4}, mesh, filter, spacetime_metric,
-                 zero_aa, zero_iaa),
+        evaluate(gh::AmrCriteria::SpecP{1.e-4, 3.0}, mesh, filter,
+                 spacetime_metric, zero_aa, zero_iaa),
         Catch::Matchers::ContainsSubstring("is not implemented yet"));
   }
 }
@@ -404,6 +615,7 @@ SPECTRE_TEST_CASE(
     "[Unit][Evolution]") {
   test_creation_and_serialization();
   test_decisions();
+  test_pile_up_modes();
   test_filtered_modes(Spectral::Basis::Legendre);
   test_filtered_modes(Spectral::Basis::Chebyshev);
 }
