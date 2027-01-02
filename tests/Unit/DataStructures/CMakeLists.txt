@@ -56,8 +56,11 @@ if(NOT ${KOKKOS_CXX_COMPILER_ID} STREQUAL "NVIDIA")
   list(APPEND LIBRARY_SOURCES Test_TaggedVariant.cpp)
 endif()
 
-if (TARGET Kokkos::kokkos)
-  list(APPEND LIBRARY_SOURCES Test_VariablesKokkos.cpp)
+if (SPECTRE_KOKKOS)
+  list(APPEND LIBRARY_SOURCES
+    Test_GatherScatterKokkos.cpp
+    Test_VariablesKokkos.cpp
+    )
 endif()
 
 add_subdirectory(DataBox)

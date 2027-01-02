@@ -267,4 +267,15 @@ void copy_to_host(const gsl::not_null<Variables<HostTags>*> vars_host,
   }
 }
 
+/// Copy a `Variables` from device to host memory, undoing `copy_to_device`
+template <typename... DeviceTags>
+  requires(std::is_same_v<DeviceTags,
+                          ::Tags::MirrorView<typename DeviceTags::tag>> and
+           ...)
+auto copy_to_host(const Variables<tmpl::list<DeviceTags...>>& vars_device) {
+  Variables<tmpl::list<typename DeviceTags::tag...>> vars_host{};
+  copy_to_host(make_not_null(&vars_host), vars_device);
+  return vars_host;
+}
+
 #endif  // SPECTRE_KOKKOS
